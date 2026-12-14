@@ -47,6 +47,7 @@ _TIMEOUT_S = 240.0
 
 _BASES = ("www.nseindia.in", "www.nseindia.com")
 _SERIES = ("EQ", "BE", "BZ", "SM", "ST")
+_SERIES_REIT = ("RR", "IV", "IL")
 _QUOTE_HDR = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -450,4 +451,231 @@ def fetch_official_52w(
                         out[sym] = res
         except Exception:
             pass
+    return out
+
+
+def fetch_official_52w_reit(
+    symbols: Iterable[str],
+    workers: int = 4,
+    pauses: tuple[int, ...] = (0, 2),
+) -> Dict[str, dict]:
+    """{SYMBOL: official NSE quote dict} for REIT / InvIT symbols using RR/IV/IL series."""
+    syms = list(dict.fromkeys(str(s).strip().upper() for s in symbols if s))
+    out: Dict[str, dict] = {}
+    if not syms:
+        return out
+    for pause in pauses:
+        todo = [s for s in syms if s not in out]
+        if not todo:
+            break
+        if pause:
+            time.sleep(pause)
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(workers, len(todo))) as ex:
+                for sym, res in zip(
+                    todo, ex.map(lambda s: fetch_one_official_quote(s, _SERIES_REIT), todo)
+                ):
+                    if res:
+                        out[sym] = res
+        except Exception:
+            pass
+    return out
+
+
+def fetch_nse_etf_live() -> dict:
+    """Fetch live NSE ETF market watch table from official NSE `/api/etf` endpoint."""
+    for base in _BASES:
+        try:
+            s = _quote_session(base)
+            r = s.get(
+                f"https://{base}/api/etf",
+                headers={**_QUOTE_HDR, "Referer": f"https://{base}/market-data/exchange-traded-funds-etf"},
+                timeout=12,
+            )
+            if r.status_code == 200:
+                payload = r.json()
+                rows = payload.get("data") or []
+                if rows:
+                    return {"rows": rows, "timestamp": payload.get("timestamp"), "error": None}
+        except Exception:
+            continue
+    return {"rows": [], "timestamp": None, "error": "Unable to reach NSE ETF live feed."}
+
+
+def _fetch_charting_ohlcv_one(
+    symbol: str,
+    end: date,
+    days: int = 460,
+) -> tuple[pd.DataFrame, Optional[str]]:
+    """Fetch corporate-action-adjusted daily OHLCV bars from NSE charting.nseindia.in."""
+    import base64
+
+    sym = symbol.strip().upper()
+    hdr = {
+        "Accept": "application/json",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Referer": "https://charting.nseindia.in/",
+    }
+    sess = cffi_requests.Session(impersonate="chrome")
+    try:
+        meta = sess.get(
+            "https://charting.nseindia.in/v1/exchanges/symbolsDynamic",
+            params={"symbol": sym, "segment": "EQ"},
+            headers=hdr,
+            timeout=10,
+        )
+        if meta.status_code != 200:
+            return pd.DataFrame(), None
+        items = (meta.json() or {}).get("data") or []
+        entry = None
+        eq_target = f"{sym}-EQ"
+        for it in items:
+            if str(it.get("symbol", "")).upper() == eq_target:
+                entry = it
+                break
+        if entry is None:
+            for it in items:
+                if str(it.get("symbol", "")).upper().split("-", 1)[0] == sym:
+                    entry = it
+                    break
+        if entry is None:
+            return pd.DataFrame(), None
+
+        scripcode = str(entry.get("scripcode") or "").strip()
+        chart_sym = str(entry.get("symbol") or eq_target).strip()
+        sym_type = str(entry.get("type") or "Equity").strip()
+        company_name = str(entry.get("description") or "").strip() or None
+
+        end_dt = datetime(end.year, end.month, end.day, 23, 59, 59, tzinfo=_IST)
+        from_ts = int((end_dt - timedelta(days=days)).timestamp())
+        to_ts = int(end_dt.timestamp())
+        token = base64.b64encode(f"{scripcode}-{datetime.now(_IST).strftime('%d%m%Y')}".encode()).decode("ascii")
+
+        hist = sess.get(
+            "https://charting.nseindia.in/v1/charts/symbolHistoricalData",
+            params={
+                "token": token,
+                "fromDate": from_ts,
+                "toDate": to_ts,
+                "symbol": chart_sym,
+                "symbolType": sym_type,
+                "chartType": "D",
+                "timeInterval": 1,
+            },
+            headers=hdr,
+            timeout=15,
+        )
+        if hist.status_code != 200:
+            return pd.DataFrame(), company_name
+        raw = (hist.json() or {}).get("data")
+        recs = []
+        if isinstance(raw, dict) and "t" in raw:
+            ts_l = raw.get("t") or []
+            o_l = raw.get("o") or raw.get("c") or []
+            h_l = raw.get("h") or raw.get("c") or []
+            l_l = raw.get("l") or raw.get("c") or []
+            c_l = raw.get("c") or []
+            v_l = raw.get("v") or [0.0] * len(c_l)
+            for ts, o, h, lo, c, v in zip(ts_l, o_l, h_l, l_l, c_l, v_l):
+                if ts is not None and c is not None:
+                    d_str = datetime.fromtimestamp(float(ts), tz=_IST).date().isoformat()
+                    c_f = _f(c)
+                    if c_f:
+                        recs.append(
+                            {
+                                "Date": pd.Timestamp(d_str),
+                                "Open": _f(o) or c_f,
+                                "High": _f(h) or c_f,
+                                "Low": _f(lo) or c_f,
+                                "Close": c_f,
+                                "Volume": _f(v) or 0.0,
+                            }
+                        )
+        elif isinstance(raw, list):
+            for bar in raw:
+                if isinstance(bar, dict) and bar.get("time") is not None and bar.get("close") is not None:
+                    d_str = datetime.fromtimestamp(float(bar["time"]) / 1000.0, tz=_IST).date().isoformat()
+                    c_f = _f(bar.get("close"))
+                    if c_f:
+                        recs.append(
+                            {
+                                "Date": pd.Timestamp(d_str),
+                                "Open": _f(bar.get("open")) or c_f,
+                                "High": _f(bar.get("high")) or c_f,
+                                "Low": _f(bar.get("low")) or c_f,
+                                "Close": c_f,
+                                "Volume": _f(bar.get("volume")) or 0.0,
+                            }
+                        )
+        if not recs:
+            return pd.DataFrame(), company_name
+        df = pd.DataFrame(recs).drop_duplicates("Date", keep="last").set_index("Date").sort_index()
+        return df, company_name
+    except Exception:
+        return pd.DataFrame(), None
+    finally:
+        try:
+            sess.close()
+        except Exception:
+            pass
+
+
+def fetch_multi_ohlcv(
+    symbols: Iterable[str],
+    end: Optional[date] = None,
+    days: int = 460,
+    max_workers: int = 8,
+) -> Dict[str, dict]:
+    """Fetch official NSE OHLCV history + quote + company names for any strategy lookback.
+
+    Uses official NSE MCP first for <=500 calendar days, and NSE Charting API (corporate-action
+    adjusted) for multi-year lookbacks or MCP fallback. Never uses Yahoo Finance.
+    """
+    syms = list(dict.fromkeys(str(s).strip().upper() for s in symbols if str(s).strip()))
+    if not syms:
+        return {}
+    end = end or today_ist()
+    out: Dict[str, dict] = {}
+
+    if days <= 500:
+        bundle = fetch_technical_bundle(syms, end=end, days=days)
+        for sym, item in bundle.items():
+            out[sym] = {
+                "df": item["df"],
+                "quote": item.get("quote"),
+                "actions": item.get("actions") or [],
+                "week52": item.get("week52"),
+                "company_name": None,
+                "source": "NSE MCP",
+            }
+        missing = [s for s in syms if s not in out]
+    else:
+        quotes = fetch_last_session_quotes(syms)
+        missing = syms
+        # Overlay latest official quote below after charting fetch
+        for sym in syms:
+            if sym in quotes:
+                out.setdefault("_quotes", {})[sym] = quotes[sym]
+
+    quotes_cache = out.pop("_quotes", {})
+
+    if missing:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(max_workers, len(missing))) as ex:
+            fut_map = {ex.submit(_fetch_charting_ohlcv_one, sym, end, days): sym for sym in missing}
+            for fut in concurrent.futures.as_completed(fut_map):
+                sym = fut_map[fut]
+                try:
+                    df, cname = fut.result()
+                except Exception:
+                    df, cname = pd.DataFrame(), None
+                if not df.empty:
+                    q = quotes_cache.get(sym)
+                    out[sym] = {
+                        "df": df,
+                        "quote": q,
+                        "actions": [],
+                        "week52": None,
+                        "company_name": cname,
+                        "source": "NSE Charting + MCP" if q else "NSE Charting",
+                    }
     return out

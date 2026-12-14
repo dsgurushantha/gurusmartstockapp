@@ -1,0 +1,1476 @@
+"""Complete GURU Strategy Suite UI (Magic BOX, Peace Of Mind, ETF Strategy, Reverse BOX,
+Bullish Candle, Heikin-Ashi, ETF SHOP, Technicals, Smart Business, LTHA, Valuation,
+Post RD, Turtle Trading, Broker Portfolios & Paiso Ka Jungle).
+
+All price / OHLCV / 52W data is sourced exclusively from official NSE endpoints
+(NSE MCP, NSE Quote API, NSE Charting API) and fundamentals from Screener.in.
+"""
+
+from __future__ import annotations
+
+import io
+import re
+from dataclasses import dataclass
+from datetime import date, datetime
+from typing import Any, Callable
+from urllib.parse import quote
+
+import pandas as pd
+import streamlit as st
+
+from nifty_rsi import file_parser, nse_mcp_client, storage
+from nifty_rsi.auth import CurrentUser
+from nifty_rsi.fundamental_ui import render_fundamental_scanner_tab
+from nifty_rsi.strategies import (
+    SAMPLE_DIR,
+    StrategyConfig,
+    _invalidate_db_caches,
+    render_holdings_tab,
+)
+from nifty_rsi.strategy_engines import (
+    DEFAULT_BANKNIFTY_SYMBOLS,
+    DEFAULT_ETF_SHOP_SYMBOLS,
+    DEFAULT_GOLD_SILVER_ETFS,
+    DEFAULT_REITS_INVITS,
+    ETF_UNDERLYING_MAP,
+    run_bullish_candle_scan,
+    run_darvas_scan,
+    run_dma_scan,
+    run_ema_scan,
+    run_etf_dma_scan,
+    run_etf_magic_sip_scan,
+    run_etf_shop_scan,
+    run_guru_buy_scan,
+    run_heikin_ashi_scan,
+    run_ll_eff_scan,
+    run_ltha_scan,
+    run_post_rd_scan,
+    run_reit_invit_scan,
+    run_rsi_screener_scan,
+    run_smc_scan,
+    run_turtle_scan,
+    tension_free_plan,
+    today_ist,
+    top_etf_shop_lists,
+    units_for,
+)
+
+
+@dataclass(frozen=True)
+class GuruNavItem:
+    key: str
+    title: str
+    group: str  # "current" | "strategies" | "portfolio"
+    icon: str
+    description: str
+
+
+GURU_NAV_ITEMS: tuple[GuruNavItem, ...] = (
+    # ⭐ Current Strategies (from GURU-Fundamental-Scanner)
+    GuruNavItem(
+        key="nicolas_darvas",
+        title="GURU Magic BOX Strategy",
+        group="current",
+        icon=":material/inventory_2:",
+        description="GURU Magic BOX (NIFTY50, NIFTYNEXT50) + NSE REIT & InvIT Tracker + Holdings.",
+    ),
+    GuruNavItem(
+        key="khazana",
+        title="GURU Peace Of Mind Strategy",
+        group="current",
+        icon=":material/spa:",
+        description="GURU POM NIFTY50, GURU POM BANKNIFTY, and Gold & Silver screeners with independent Holdings.",
+    ),
+    GuruNavItem(
+        key="etf_strategy",
+        title="GURU ETF Strategy",
+        group="current",
+        icon=":material/monitoring:",
+        description="20DMA ETF SHOP Daily, ETF Magic SIP (124 DMA / SRTV), and Live NSE ETF feed.",
+    ),
+    GuruNavItem(
+        key="reverse_db",
+        title="GURU Reverse BOX Strategy",
+        group="current",
+        icon=":material/swap_horiz:",
+        description="20-Day Moving Average ETF scan and dedicated Holdings book.",
+    ),
+    GuruNavItem(
+        key="bullish_candle",
+        title="GURU Bullish Candle Scanner",
+        group="current",
+        icon=":material/candlestick_chart:",
+        description="Bullish Harami, Bullish Engulfing, and Piercing Line scanner with GTT sizing and per-pattern Holdings.",
+    ),
+    GuruNavItem(
+        key="heikin_ashi",
+        title="GURU Heikin Ashi Candle Scanner",
+        group="current",
+        icon=":material/trending_up:",
+        description="Heikin-Ashi EMA7xEMA22 cross, HA Close above all EMAs, and Near EMA7 with Holdings.",
+    ),
+    GuruNavItem(
+        key="etf_shop",
+        title="GURU ETF SHOP",
+        group="current",
+        icon=":material/shopping_bag:",
+        description="Complete ETF Shop dashboard with Today Buy top-5 lists (20 DMA, SRTV, 52W Low) and GTT units.",
+    ),
+    # 📂 Additional Strategies
+    GuruNavItem(
+        key="general_strategy",
+        title="General Strategy Screener",
+        group="strategies",
+        icon=":material/explore:",
+        description="General Guru Magic Box & momentum breakout scanner with Holdings.",
+    ),
+    GuruNavItem(
+        key="guru_smart_business",
+        title="GURU SMART BUSINESS",
+        group="strategies",
+        icon=":material/storefront:",
+        description="Daily Dukaan (20DMA), LL ETF, and EFF long-term mean-reversion screeners.",
+    ),
+    GuruNavItem(
+        key="ltha",
+        title="Long Term Holding Stocks Analysis",
+        group="strategies",
+        icon=":material/trending_up:",
+        description="LTVI composite fundamental ranking via Screener.in + NSE MCP prices + Top 20 NSE 52W enrichment.",
+    ),
+    GuruNavItem(
+        key="valuation_stocks",
+        title="Valuation Stocks Analysis",
+        group="strategies",
+        icon=":material/balance:",
+        description="Multi-factor Screener.in valuation comparison (P/E, P/B, EV/EBITDA, PEG, LTVI, Marking).",
+    ),
+    GuruNavItem(
+        key="base_price_screener",
+        title="Post RD Screener",
+        group="strategies",
+        icon=":material/straighten:",
+        description="3-Year & 5-Year SMA distance and 52W Zone screener for stocks and ETFs.",
+    ),
+    GuruNavItem(
+        key="rsi_screener",
+        title="RSI Screener",
+        group="strategies",
+        icon=":material/speed:",
+        description="RSI (14) + EMA 10/20 crossover scanner across custom equity/ETF lists.",
+    ),
+    GuruNavItem(
+        key="technicals",
+        title="Technicals",
+        group="strategies",
+        icon=":material/query_stats:",
+        description="DMA Analysis, EMA Analysis, GURU BUY (7x EMA2), SMC Discount/FVG Zones, and ETF Technicals.",
+    ),
+    GuruNavItem(
+        key="turtle_trading",
+        title="Turtle Trading",
+        group="strategies",
+        icon=":material/bolt:",
+        description="55-Day High breakout & 20-Day Low exit screener with GTT breakout trigger.",
+    ),
+    # 💼 Portfolio
+    GuruNavItem(
+        key="my_holdings",
+        title="My Holdings",
+        group="portfolio",
+        icon=":material/work:",
+        description="Unified portfolio overview across Equity, Gold & Silver, ETFs, and REITs & InvITs.",
+    ),
+    GuruNavItem(
+        key="firstok_holdings",
+        title="Firstok Holdings",
+        group="portfolio",
+        icon=":material/account_balance_wallet:",
+        description="Firstok broker portfolio across Equity, Gold & Silver, ETFs, and REITs & InvITs.",
+    ),
+    GuruNavItem(
+        key="definedge_holdings",
+        title="Definedge Holdings",
+        group="portfolio",
+        icon=":material/account_balance_wallet:",
+        description="Definedge broker portfolio across Equity, Gold & Silver, ETFs, and REITs & InvITs.",
+    ),
+    GuruNavItem(
+        key="dhan_holdings",
+        title="Dhan Holdings",
+        group="portfolio",
+        icon=":material/account_balance_wallet:",
+        description="Dhan broker portfolio across Equity, Gold & Silver, ETFs, and REITs & InvITs.",
+    ),
+    GuruNavItem(
+        key="zerodha_holdings",
+        title="Zerodha Holdings",
+        group="portfolio",
+        icon=":material/account_balance_wallet:",
+        description="Zerodha broker portfolio across Equity, Gold & Silver, ETFs, and REITs & InvITs.",
+    ),
+    GuruNavItem(
+        key="paiso_ka_jungle",
+        title="Firstock Paiso Ka Jungle",
+        group="portfolio",
+        icon=":material/park:",
+        description="Track SIP & lump-sum PED buckets in index/thematic ETFs.",
+    ),
+)
+
+GURU_NAV_BY_KEY: dict[str, GuruNavItem] = {item.key: item for item in GURU_NAV_ITEMS}
+
+_PKJ_DEFAULT_PEDS: list[tuple[str, str]] = [
+    ("pkj_sbi_nifty50", "SBI NIFTY50 PKP"),
+    ("pkj_nippon_itbees", "NIPPON ITBEES PKP"),
+]
+
+
+# ── Shared Helpers ───────────────────────────────────────────────────────────────────────────
+
+
+def _make_strategy_cfg(key: str, title: str, sample_filename: str = "nifty50_stocks.csv") -> StrategyConfig:
+    return StrategyConfig(key=key, title=title, sample_filename=sample_filename, description=title)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _load_sample_symbols(filename: str) -> list[file_parser.StockInput]:
+    path = SAMPLE_DIR / filename
+    if not path.exists():
+        return []
+    return file_parser.parse_uploaded_file(path.name, path.read_bytes())
+
+
+def _default_inputs_for_preset(preset: str) -> list[file_parser.StockInput]:
+    if preset == "nifty50":
+        return _load_sample_symbols("nifty50_stocks.csv")
+    if preset == "niftynext50":
+        return _load_sample_symbols("niftynext50_stocks.csv")
+    if preset == "niftylargecap250":
+        return _load_sample_symbols("niftylargemidcap250_stocks.csv")
+    if preset == "banknifty":
+        return [file_parser.StockInput(s, s) for s in DEFAULT_BANKNIFTY_SYMBOLS]
+    if preset == "gold_silver":
+        return [file_parser.StockInput(s, s) for s in DEFAULT_GOLD_SILVER_ETFS]
+    if preset == "etf_shop":
+        return [file_parser.StockInput(s, ETF_UNDERLYING_MAP.get(s, s)) for s in DEFAULT_ETF_SHOP_SYMBOLS]
+    if preset == "reits_invits":
+        return [file_parser.StockInput(r["symbol"], r["name"]) for r in DEFAULT_REITS_INVITS]
+    return [file_parser.StockInput(s, s) for s in ("RELIANCE", "TCS", "INFY", "HDFCBANK", "ICICIBANK")]
+
+
+def _parse_text_symbols(raw_text: str) -> list[file_parser.StockInput]:
+    seen: set[str] = set()
+    out: list[file_parser.StockInput] = []
+    tokens = re.split(r"[\s,;]+", raw_text.strip())
+    for tok in tokens:
+        sym = file_parser.normalize_symbol(tok)
+        if sym and sym not in seen:
+            seen.add(sym)
+            out.append(file_parser.StockInput(symbol=sym, company_name=sym))
+    return out
+
+
+def _ensure_guru_state(
+    scan_key: str,
+    user: CurrentUser,
+    preset: str = "nifty50",
+) -> dict[str, Any]:
+    root = st.session_state.setdefault("guru_scanner_state", {})
+    user_bucket = root.setdefault(user.user_id, {})
+    if scan_key not in user_bucket:
+        watchlist = storage.load_watchlist(scan_key, user_id=user.user_id)
+        latest = storage.load_latest_fundamental_scan(strategy=scan_key, user_id=user.user_id)
+
+        stocks: list[file_parser.StockInput] = []
+        source_filename: str | None = None
+        if watchlist is not None:
+            stocks = list(watchlist["stocks"])  # type: ignore[arg-type]
+            source_filename = watchlist.get("source_filename")  # type: ignore[assignment]
+
+        results: list[dict[str, Any]] = []
+        status_label = ""
+        if latest is not None:
+            raw_rows = latest.get("rows") or []
+            if isinstance(raw_rows, list):
+                results = [r for r in raw_rows if isinstance(r, dict)]
+            status_label = f"Restored '{latest['name']}' ({len(results)} items)"
+            if not source_filename:
+                source_filename = latest.get("source_filename")  # type: ignore[assignment]
+            if not stocks and results:
+                stocks = [
+                    file_parser.StockInput(
+                        symbol=str(r["symbol"]),
+                        company_name=str(r.get("company_name") or r.get("underlying") or r["symbol"]),
+                    )
+                    for r in results
+                    if r.get("symbol")
+                ]
+
+        if not stocks:
+            stocks = _default_inputs_for_preset(preset)
+
+        user_bucket[scan_key] = {
+            "stocks": stocks,
+            "source_filename": source_filename,
+            "last_upload_token": None,
+            "results": results,
+            "status_label": status_label,
+        }
+    return user_bucket[scan_key]
+
+
+def _render_links_bar(symbol: str | None, key_prefix: str) -> None:
+    if symbol:
+        clean = quote(symbol.strip().upper(), safe="")
+        c1, c2, c3 = st.columns(3)
+        c1.link_button(
+            f"NSE Quote ({symbol})",
+            url=f"https://www.nseindia.com/get-quotes/equity?symbol={clean}",
+            icon=":material/show_chart:",
+            type="primary",
+            width="stretch",
+        )
+        c2.link_button(
+            f"TradingView ({symbol})",
+            url=f"https://in.tradingview.com/chart/?symbol=NSE%3A{clean}&interval=D",
+            icon=":material/candlestick_chart:",
+            width="stretch",
+        )
+        c3.link_button(
+            f"Screener.in ({symbol})",
+            url=f"https://www.screener.in/company/{clean}/consolidated/",
+            icon=":material/search:",
+            width="stretch",
+        )
+    else:
+        st.caption("Select a row in the table to open NSE Quote, TradingView, or Screener.in.")
+
+
+def _to_excel(df: pd.DataFrame, sheet_name: str = "Scan") -> bytes:
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+        df.to_excel(writer, index=False, sheet_name=sheet_name[:31])
+    return buf.getvalue()
+
+
+def _render_generic_scanner(
+    scan_key: str,
+    title: str,
+    user: CurrentUser,
+    runner: Callable[..., list[dict[str, Any]]],
+    *,
+    preset: str = "nifty50",
+    preset_label: str = "Load Defaults",
+    show_ref_date: bool = True,
+    columns_order: list[str] | None = None,
+    extra_filter_fn: Callable[[list[dict[str, Any]]], list[dict[str, Any]]] | None = None,
+    runner_kwargs: dict[str, Any] | None = None,
+    post_results_fn: Callable[[list[dict[str, Any]]], None] | None = None,
+) -> None:
+    """Reusable full-featured strategy scanner UI with NSE MCP / Quote / Screener.in backend."""
+    state = _ensure_guru_state(scan_key, user, preset=preset)
+    kw = dict(runner_kwargs or {})
+
+    with st.container(border=True):
+        tab_sym, tab_file = st.tabs(["Symbols & Preset", "Upload CSV / Excel / TXT"])
+        with tab_sym:
+            default_txt = ", ".join(s.symbol for s in state["stocks"])
+            raw_syms = st.text_area(
+                "NSE symbols",
+                value=default_txt,
+                height=80,
+                placeholder="RELIANCE, TCS, INFY or one per line...",
+                key=f"{scan_key}_sym_input",
+            )
+        with tab_file:
+            uploaded = st.file_uploader(
+                f"Upload watchlist for {title}",
+                type=["csv", "xlsx", "xls", "txt"],
+                key=f"{scan_key}_uploader",
+            )
+            if uploaded is not None:
+                token = f"{uploaded.name}:{uploaded.size}"
+                if token != state.get("last_upload_token"):
+                    try:
+                        parsed = file_parser.parse_uploaded_file(uploaded.name, uploaded.getvalue())
+                    except ValueError as exc:
+                        st.error(str(exc))
+                    else:
+                        state["stocks"] = parsed
+                        state["source_filename"] = uploaded.name
+                        state["last_upload_token"] = token
+                        storage.save_watchlist(
+                            strategy=scan_key,
+                            stocks=parsed,
+                            source_filename=uploaded.name,
+                            user_id=user.user_id,
+                        )
+                        st.success(f"Loaded {len(parsed)} symbol(s) from '{uploaded.name}'.")
+
+        c_controls = st.container(horizontal=True, vertical_alignment="bottom")
+        with c_controls:
+            ref_d: date | None = None
+            if show_ref_date:
+                today = today_ist()
+                ref_d = st.date_input(
+                    "Reference date",
+                    value=today,
+                    max_value=today,
+                    key=f"{scan_key}_ref_date",
+                )
+            run_clicked = st.button(
+                "Scan Latest (NSE)",
+                type="primary",
+                icon=":material/play_arrow:",
+                key=f"{scan_key}_run_btn",
+            )
+            preset_clicked = st.button(
+                preset_label,
+                icon=":material/dataset:",
+                key=f"{scan_key}_preset_btn",
+            )
+            refresh_clicked = st.button(
+                "Refresh Saved",
+                icon=":material/refresh:",
+                key=f"{scan_key}_refresh_btn",
+                disabled=len(state["results"]) == 0,
+            )
+
+        if preset_clicked:
+            preset_stocks = _default_inputs_for_preset(preset)
+            state["stocks"] = preset_stocks
+            state["source_filename"] = f"preset_{preset}.csv"
+            storage.save_watchlist(
+                strategy=scan_key,
+                stocks=preset_stocks,
+                source_filename=state["source_filename"],
+                user_id=user.user_id,
+            )
+            st.rerun()
+
+        if run_clicked or refresh_clicked:
+            if run_clicked:
+                parsed = _parse_text_symbols(raw_syms)
+                if not parsed:
+                    parsed = list(state["stocks"])
+                else:
+                    existing_names = {s.symbol: s.company_name for s in state["stocks"]}
+                    parsed = [
+                        file_parser.StockInput(s.symbol, existing_names.get(s.symbol, s.symbol))
+                        for s in parsed
+                    ]
+                    state["stocks"] = parsed
+            stocks_to_scan: list[file_parser.StockInput] = list(state["stocks"])
+            if not stocks_to_scan:
+                st.warning("Enter or upload at least one valid NSE symbol.")
+            else:
+                storage.save_watchlist(
+                    strategy=scan_key,
+                    stocks=stocks_to_scan,
+                    source_filename=state.get("source_filename"),
+                    user_id=user.user_id,
+                )
+                with st.spinner(f"Fetching official NSE data for {len(stocks_to_scan)} symbol(s)..."):
+                    exec_kw = dict(kw)
+                    if show_ref_date and ref_d is not None:
+                        exec_kw["ref_date"] = ref_d
+                    exec_kw.setdefault(
+                        "name_hints",
+                        {s.symbol: s.company_name for s in stocks_to_scan if s.company_name and s.company_name != s.symbol},
+                    )
+                    # Call runner with only accepted kwargs cleanly
+                    import inspect
+
+                    sig = inspect.signature(runner)
+                    accepted = {k: v for k, v in exec_kw.items() if k in sig.parameters}
+                    rows = runner([s.symbol for s in stocks_to_scan], **accepted)
+
+                snap_id = storage.save_fundamental_scan(
+                    rows=rows,
+                    strategy=scan_key,
+                    name=f"{title} ({datetime.now().strftime('%d %b %H:%M')})",
+                    source_filename=state.get("source_filename"),
+                    user_id=user.user_id,
+                )
+                _invalidate_db_caches()
+                state["results"] = rows
+                state["status_label"] = (
+                    f"Saved scan #{snap_id} ({len(rows)} items) at {datetime.now().strftime('%d %b %Y %H:%M:%S')}"
+                )
+                st.rerun()
+
+    results: list[dict[str, Any]] = list(state.get("results") or [])
+    if state.get("status_label"):
+        st.caption(str(state["status_label"]))
+
+    if not results:
+        st.info(f"Click **Scan Latest (NSE)** to fetch live/latest NSE data for **{title}**.")
+        return
+
+    ok_rows = [r for r in results if not r.get("error")]
+    err_rows = [r for r in results if r.get("error")]
+
+    k1, k2, k3 = st.columns(3)
+    k1.metric("Symbols Scanned", len(results), border=True, height="stretch")
+    k2.metric("Loaded OK", len(ok_rows), border=True, height="stretch")
+    dates = [str(r.get("ref_date") or "") for r in ok_rows if r.get("ref_date")]
+    k3.metric("Trading Date", max(dates) if dates else "—", border=True, height="stretch")
+
+    if extra_filter_fn is not None:
+        display_rows = extra_filter_fn(results)
+    else:
+        search_q = st.text_input(
+            f"Search {title}",
+            placeholder="Filter by symbol or name...",
+            key=f"{scan_key}_search",
+            label_visibility="collapsed",
+        )
+        clean_q = search_q.strip().lower()
+        display_rows = (
+            [
+                r
+                for r in results
+                if clean_q in str(r.get("symbol", "")).lower()
+                or clean_q in str(r.get("company_name") or r.get("underlying") or "").lower()
+            ]
+            if clean_q
+            else results
+        )
+
+    df = pd.DataFrame(display_rows)
+    if df.empty:
+        st.info("No rows match the current filter.")
+    else:
+        if columns_order:
+            cols = [c for c in columns_order if c in df.columns]
+            extra = [c for c in df.columns if c not in cols and c != "error"]
+            df_show = df[cols + extra]
+        else:
+            cols = [c for c in df.columns if c != "error"]
+            df_show = df[cols]
+
+        sel_state_key = f"{scan_key}_sel_sym"
+        sel_sym = st.session_state.get(sel_state_key)
+        if sel_sym and "symbol" in df_show.columns and sel_sym not in df_show["symbol"].tolist():
+            sel_sym = None
+        _render_links_bar(sel_sym, scan_key)
+
+        evt = st.dataframe(
+            df_show,
+            width="stretch",
+            hide_index=True,
+            on_select="rerun",
+            selection_mode="single-row",
+            key=f"{scan_key}_df",
+            alt=f"{title} screener table powered by NSE MCP and NSE official APIs",
+        )
+        sel_rows = evt.selection.rows if evt and getattr(evt, "selection", None) else []
+        if sel_rows and "symbol" in df_show.columns:
+            picked = str(df_show.iloc[sel_rows[0]]["symbol"])
+            if picked != st.session_state.get(sel_state_key):
+                st.session_state[sel_state_key] = picked
+                st.rerun()
+
+        with st.container(horizontal=True, vertical_alignment="center"):
+            ts = datetime.now().strftime("%Y%m%d_%H%M")
+            st.download_button(
+                "Export CSV",
+                data=df_show.to_csv(index=False).encode("utf-8"),
+                file_name=f"{scan_key}_{ts}.csv",
+                mime="text/csv",
+                icon=":material/download:",
+                key=f"{scan_key}_csv",
+            )
+            st.download_button(
+                "Export Excel",
+                data=_to_excel(df_show, scan_key),
+                file_name=f"{scan_key}_{ts}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                icon=":material/table_view:",
+                key=f"{scan_key}_xlsx",
+            )
+
+    if post_results_fn is not None:
+        post_results_fn(results)
+
+    if err_rows:
+        with st.expander(f"{len(err_rows)} symbol(s) with errors"):
+            for er in err_rows:
+                st.warning(f"**{er.get('symbol')}**: {er.get('error')}")
+
+
+# ── Advanced Magic BOX Range (±2.75%) + Tension-Free Investment Plan ────────────────────────
+
+
+def _render_advanced_box_and_plan(
+    open_buys: list[dict[str, object]],
+    scan_key: str,
+    plan_key: str,
+    user: CurrentUser,
+    brand: str = "GURU Magic BOX",
+) -> None:
+    guru_cache = st.session_state.get("guru_scanner_state", {}).get(user.user_id, {})
+    screener_rows = (guru_cache.get(scan_key) or {}).get("results") or []
+    pwh_map = {str(d.get("symbol", "")): d.get("prev_week_high") for d in screener_rows if d.get("symbol")}
+    cp_map = {str(d.get("symbol", "")): d.get("current_price") for d in screener_rows if d.get("symbol")}
+
+    with st.expander(f"Advanced {brand} ±2.75% Range", expanded=True, icon=":material/grid_view:"):
+        if not open_buys:
+            st.info(f"Add a BUY position above to compute the ±2.75% {brand} accumulation range.")
+        else:
+            latest_by_sym: dict[str, dict[str, object]] = {}
+            for row in open_buys:
+                sym = str(row["symbol"])
+                bdt = str(row.get("buy_date") or "")
+                if sym not in latest_by_sym or bdt > str(latest_by_sym[sym].get("buy_date") or ""):
+                    latest_by_sym[sym] = row
+
+            range_rows = []
+            for sym, row in latest_by_sym.items():
+                bp = float(row.get("buy_price") or 0)
+                if bp <= 0:
+                    continue
+                lo = round(bp * (1 - 0.0275), 2)
+                hi = round(bp * (1 + 0.0275), 2)
+                pwh = pwh_map.get(sym)
+                cp = cp_map.get(sym)
+                pct_pwh = round((cp - pwh) / pwh * 100, 2) if cp and pwh and pwh > 0 else None
+                if pwh is not None:
+                    acc = "Not Buy" if lo <= pwh <= hi else "Buy"
+                else:
+                    acc = "Run screener tab"
+                range_rows.append(
+                    {
+                        "Symbol": sym,
+                        "Company": row.get("company_name") or sym,
+                        "Buy Price (₹)": bp,
+                        "±2.75% Range": f"₹{lo:,.2f} — ₹{hi:,.2f}",
+                        "Prev Wk High (₹)": pwh,
+                        "% vs Prev Wk High": pct_pwh,
+                        "Accumulate": acc,
+                    }
+                )
+            if range_rows:
+                st.dataframe(
+                    pd.DataFrame(range_rows),
+                    width="stretch",
+                    hide_index=True,
+                    alt=f"{brand} ±2.75% accumulation range analysis",
+                )
+
+    with st.expander("Tension-Free Investment Plan Calculator", expanded=False, icon=":material/calculate:"):
+        saved = storage.load_user_plan(plan_key, user_id=user.user_id) or {}
+        c1, c2, c3, c4 = st.columns(4)
+        amt = c1.number_input(
+            "Amount per stock (₹)",
+            min_value=1000.0,
+            value=float(saved.get("amount", 30000.0)),
+            step=5000.0,
+            key=f"{plan_key}_amt",
+        )
+        inst = c2.number_input(
+            "Instruments",
+            min_value=1,
+            value=int(saved.get("instruments", 12)),
+            step=1,
+            key=f"{plan_key}_inst",
+        )
+        fpct = c3.number_input(
+            "First Lump Sum %",
+            min_value=0.0,
+            max_value=100.0,
+            value=float(saved.get("first_pct", 20.0)),
+            step=5.0,
+            key=f"{plan_key}_fpct",
+        )
+        sips = c4.number_input(
+            "SIP Instalments",
+            min_value=1,
+            value=int(saved.get("sips", 15)),
+            step=1,
+            key=f"{plan_key}_sips",
+        )
+        plan = tension_free_plan(amt, int(inst), fpct, int(sips))
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Total Planned Capital", f"₹{plan['total_planned']:,.0f}", border=True)
+        m2.metric("1st Tranche / Stock", f"₹{plan['first']:,.0f}", border=True)
+        m3.metric("SIP / Stock / Tranche", f"₹{plan['sip']:,.0f}", border=True)
+        m4.metric("Remaining / Stock", f"₹{plan['remaining']:,.0f}", border=True)
+
+        b1, b2 = st.columns([1, 1])
+        if b1.button("Save Plan", icon=":material/save:", key=f"{plan_key}_save"):
+            storage.save_user_plan(
+                plan_key,
+                {"amount": amt, "instruments": int(inst), "first_pct": fpct, "sips": int(sips)},
+                user_id=user.user_id,
+            )
+            st.success("Saved investment plan.")
+        if b2.button("Reset Plan", icon=":material/restart_alt:", key=f"{plan_key}_del"):
+            storage.delete_user_plan(plan_key, user_id=user.user_id)
+            st.rerun()
+
+
+# ── Current Strategies Page Renderers ────────────────────────────────────────────────────────
+
+
+def render_magic_box_page(user: CurrentUser) -> None:
+    st.title("GURU Magic BOX Strategy", anchor=False)
+    tabs = st.tabs(
+        [
+            "NIFTY50 Strategy",
+            "NIFTY50 Holdings",
+            "REIT & InvIT Strategy",
+            "REIT & InvIT Holdings",
+            "NIFTYNEXT50 Strategy",
+            "NIFTYNEXT50 Holdings",
+            "REIT & InvIT Reference",
+        ]
+    )
+    darvas_cols = [
+        "symbol",
+        "company_name",
+        "current_price",
+        "pct_change",
+        "zone",
+        "prev_week_high",
+        "prev_week_high_rounded",
+        "breakout",
+        "week52_high",
+        "week52_low",
+        "pct_from_52w_high",
+        "pct_above_52w_low",
+        "ref_date",
+        "w52_source",
+    ]
+    with tabs[0]:
+        _render_generic_scanner(
+            "darvas",
+            "NIFTY50 GURU Magic BOX",
+            user,
+            run_darvas_scan,
+            preset="nifty50",
+            preset_label="Load NIFTY50",
+            columns_order=darvas_cols,
+        )
+    with tabs[1]:
+        cfg = _make_strategy_cfg("darvas_equity", "NIFTY50 GURU Magic BOX", "nifty50_stocks.csv")
+        render_holdings_tab(
+            cfg,
+            user,
+            after_open_positions_fn=lambda rows: _render_advanced_box_and_plan(
+                rows, "darvas", "plan_darvas", user, "GURU Magic BOX"
+            ),
+        )
+    with tabs[2]:
+        _render_generic_scanner(
+            "reit_invit",
+            "REIT & InvIT Strategy",
+            user,
+            run_reit_invit_scan,
+            preset="reits_invits",
+            preset_label="Load All REITs/InvITs",
+        )
+    with tabs[3]:
+        render_holdings_tab(
+            _make_strategy_cfg("reits_invits", "REITs & InvITs"), user
+        )
+    with tabs[4]:
+        _render_generic_scanner(
+            "darvas_nn50",
+            "NIFTYNEXT50 GURU Magic BOX",
+            user,
+            run_darvas_scan,
+            preset="niftynext50",
+            preset_label="Load NIFTYNEXT50",
+            columns_order=darvas_cols,
+        )
+    with tabs[5]:
+        cfg_nn = _make_strategy_cfg(
+            "darvas_equity_nn50", "NIFTYNEXT50 GURU Magic BOX", "niftynext50_stocks.csv"
+        )
+        render_holdings_tab(
+            cfg_nn,
+            user,
+            after_open_positions_fn=lambda rows: _render_advanced_box_and_plan(
+                rows, "darvas_nn50", "plan_darvas_nn50", user, "NIFTYNEXT50 Magic BOX"
+            ),
+        )
+    with tabs[6]:
+        st.caption("Official NSE Quote API (`RR` / `IV` / `IL` series) reference universe for REITs & InvITs.")
+        _render_generic_scanner(
+            "reit_reference",
+            "REIT & InvIT Reference",
+            user,
+            run_reit_invit_scan,
+            preset="reits_invits",
+            preset_label="Load Reference Universe",
+        )
+
+
+def render_peace_of_mind_page(user: CurrentUser) -> None:
+    st.title("GURU Peace Of Mind Strategy", anchor=False)
+    tabs = st.tabs(
+        [
+            "GURU POM NIFTY50",
+            "GURU POM NIFTY50 Holdings",
+            "GURU POM BANKNIFTY",
+            "GURU POM BANKNIFTY Holdings",
+            "Gold & Silver",
+            "Gold & Silver Holdings",
+        ]
+    )
+    cols = [
+        "symbol",
+        "company_name",
+        "current_price",
+        "pct_change",
+        "zone",
+        "prev_week_high",
+        "breakout",
+        "week52_high",
+        "week52_low",
+        "ref_date",
+    ]
+    specs = [
+        (0, 1, "khazana", "GURU POM NIFTY50", "khazana_equity", "nifty50", "Load NIFTY50", "nifty50_stocks.csv"),
+        (2, 3, "pom_banknifty", "GURU POM BANKNIFTY", "pom_banknifty_equity", "banknifty", "Load BANKNIFTY", "nifty50_stocks.csv"),
+        (4, 5, "gold_silver", "Gold and Silver", "gold_silver_equity", "gold_silver", "Load Gold/Silver ETFs", "nifty50_stocks.csv"),
+    ]
+    for t_scan, t_hold, skey, slabel, hkey, preset, plabel, sample_fn in specs:
+        with tabs[t_scan]:
+            _render_generic_scanner(
+                skey,
+                slabel,
+                user,
+                run_darvas_scan,
+                preset=preset,
+                preset_label=plabel,
+                columns_order=cols,
+            )
+        with tabs[t_hold]:
+            cfg = _make_strategy_cfg(hkey, slabel, sample_fn)
+            render_holdings_tab(
+                cfg,
+                user,
+                after_open_positions_fn=lambda rows, sk=skey, sl=slabel: _render_advanced_box_and_plan(
+                    rows, sk, f"plan_{sk}", user, sl
+                ),
+            )
+
+
+def render_etf_strategy_page(user: CurrentUser) -> None:
+    st.title("GURU ETF Strategy", anchor=False)
+    tabs = st.tabs(
+        [
+            "20DMA ETF SHOP DAILY",
+            "20 DMA ETF Holdings",
+            "ETF magic SIP (124 DMA)",
+            "ETF Magic Holdings",
+            "ETF Live (NSE)",
+        ]
+    )
+    with tabs[0]:
+        _render_generic_scanner(
+            "etf_dma",
+            "20DMA ETF SHOP DAILY",
+            user,
+            run_etf_dma_scan,
+            preset="etf_shop",
+            preset_label="Load 30 ETFs",
+        )
+    with tabs[1]:
+        render_holdings_tab(_make_strategy_cfg("etf_20dma_equity", "20 DMA ETF"), user)
+    with tabs[2]:
+        _render_generic_scanner(
+            "etf_magic_sip",
+            "ETF magic SIP",
+            user,
+            run_etf_magic_sip_scan,
+            preset="etf_shop",
+            preset_label="Load 30 ETFs",
+        )
+    with tabs[3]:
+        render_holdings_tab(_make_strategy_cfg("etf_magic_equity", "ETF Magic SIP"), user)
+    with tabs[4]:
+        if st.button("Fetch Live NSE ETFs", type="primary", icon=":material/refresh:", key="fetch_live_etf_btn"):
+            with st.spinner("Fetching official NSE `/api/etf` market watch..."):
+                payload = nse_mcp_client.fetch_nse_etf_live()
+                st.session_state["live_nse_etf_payload"] = payload
+        payload = st.session_state.get("live_nse_etf_payload")
+        if payload:
+            if payload.get("error"):
+                st.error(payload["error"])
+            else:
+                st.caption(f"Official NSE timestamp: {payload.get('timestamp') or 'Live'}")
+                rows = payload.get("rows") or []
+                clean_rows = [
+                    {
+                        "Symbol": r.get("symbol"),
+                        "Underlying": r.get("assets"),
+                        "LTP": r.get("ltP"),
+                        "Change %": r.get("per"),
+                        "Volume": r.get("qty"),
+                        "52W High": r.get("wkHi"),
+                        "52W Low": r.get("wkLo"),
+                        "NAV": r.get("nav"),
+                    }
+                    for r in rows
+                    if isinstance(r, dict)
+                ]
+                st.dataframe(
+                    pd.DataFrame(clean_rows),
+                    width="stretch",
+                    hide_index=True,
+                    alt="Live NSE ETF market feed",
+                )
+
+
+def render_reverse_box_page(user: CurrentUser) -> None:
+    st.title("GURU Reverse BOX Strategy", anchor=False)
+    tab_scan, tab_hold = st.tabs(["GURU Reverse BOX Scan", "GURU Reverse BOX Holdings"])
+    with tab_scan:
+        _render_generic_scanner(
+            "reverse_db",
+            "GURU Reverse BOX (20 DMA)",
+            user,
+            run_etf_dma_scan,
+            preset="etf_shop",
+            preset_label="Load 30 ETFs",
+        )
+    with tab_hold:
+        render_holdings_tab(_make_strategy_cfg("reverse_db_equity", "GURU Reverse BOX"), user)
+
+
+def render_bullish_candle_page(user: CurrentUser) -> None:
+    st.title("GURU Bullish Candle Scanner", anchor=False)
+    tabs = st.tabs(
+        [
+            "Bullish Candle Scanner",
+            "Harami Holdings",
+            "Engulfing Holdings",
+            "Piercing Line Holdings",
+        ]
+    )
+    with tabs[0]:
+        gtt_amt = st.number_input(
+            "GTT Allocation per Stock (₹)",
+            min_value=1000.0,
+            value=10000.0,
+            step=1000.0,
+            key="bc_gtt_amt",
+        )
+
+        def _bc_post(rows: list[dict[str, Any]]) -> None:
+            matched = [r for r in rows if r.get("any_match")]
+            if matched:
+                st.subheader(f"Matched Bullish Patterns ({len(matched)})", anchor=False)
+                out = []
+                for r in matched:
+                    out.append(
+                        {
+                            "Symbol": r["symbol"],
+                            "Company": r["company_name"],
+                            "Price (₹)": r["current_price"],
+                            "Patterns": r["patterns"],
+                            "Body Ratio": r["body_ratio"],
+                            "GTT Units": units_for(gtt_amt, r["current_price"]),
+                        }
+                    )
+                st.dataframe(
+                    pd.DataFrame(out),
+                    width="stretch",
+                    hide_index=True,
+                    alt="Stocks matching Bullish Harami, Bullish Engulfing, or Piercing Line",
+                )
+
+        _render_generic_scanner(
+            "bullish_candle",
+            "Bullish Candle Scanner",
+            user,
+            run_bullish_candle_scan,
+            preset="nifty50",
+            preset_label="Load NIFTY50",
+            post_results_fn=_bc_post,
+        )
+    for tab_idx, hkey, hlabel in (
+        (1, "bullish_harami_equity", "Bullish Harami"),
+        (2, "bullish_engulfing_equity", "Bullish Engulfing"),
+        (3, "piercing_line_equity", "Piercing Line"),
+    ):
+        with tabs[tab_idx]:
+            render_holdings_tab(_make_strategy_cfg(hkey, hlabel), user)
+
+
+def render_heikin_ashi_page(user: CurrentUser) -> None:
+    st.title("GURU Heikin Ashi Candle Scanner", anchor=False)
+    tabs = st.tabs(
+        [
+            "Heikin Ashi Scanner",
+            "EMA7xEMA22 Holdings",
+            "All EMAs Holdings",
+            "Near EMA7 Holdings",
+        ]
+    )
+    with tabs[0]:
+        gtt_amt = st.number_input(
+            "GTT Allocation per Stock (₹)",
+            min_value=1000.0,
+            value=10000.0,
+            step=1000.0,
+            key="ha_gtt_amt",
+        )
+
+        def _ha_post(rows: list[dict[str, Any]]) -> None:
+            hits = [r for r in rows if r.get("cross722") or r.get("crossall") or r.get("nearema7")]
+            if hits:
+                st.subheader(f"Active Heikin-Ashi Setups ({len(hits)})", anchor=False)
+                out = [
+                    {
+                        "Symbol": r["symbol"],
+                        "Price (₹)": r["current_price"],
+                        "HA Close": r["ha_close"],
+                        "EMA7 x EMA22": r["sig_7_22"],
+                        "All EMAs": r["sig_all"],
+                        "Near EMA7": r["sig_e7"],
+                        "Gap %": r["gap_e7"],
+                        "GTT Units": units_for(gtt_amt, r["current_price"]),
+                    }
+                    for r in hits
+                ]
+                st.dataframe(
+                    pd.DataFrame(out),
+                    width="stretch",
+                    hide_index=True,
+                    alt="Active Heikin-Ashi EMA signals with GTT units",
+                )
+
+        _render_generic_scanner(
+            "heikin_ashi",
+            "Heikin Ashi EMA Scanner",
+            user,
+            run_heikin_ashi_scan,
+            preset="nifty50",
+            preset_label="Load NIFTY50",
+            post_results_fn=_ha_post,
+        )
+    for tab_idx, hkey, hlabel in (
+        (1, "ha_ema722_equity", "HA EMA7xEMA22 Cross"),
+        (2, "ha_all_ema_equity", "HA Above All EMAs"),
+        (3, "ha_ema7_equity", "HA Near EMA7"),
+    ):
+        with tabs[tab_idx]:
+            render_holdings_tab(_make_strategy_cfg(hkey, hlabel), user)
+
+
+def render_etf_shop_page(user: CurrentUser) -> None:
+    st.title("GURU ETF SHOP", anchor=False)
+    tab_shop, tab_hold = st.tabs(["Today Buy Lists & All ETFs", "ETF SHOP Holdings"])
+    with tab_shop:
+        gtt_amt = st.number_input(
+            "GTT Buy Budget per ETF (₹)",
+            min_value=1000.0,
+            value=10000.0,
+            step=1000.0,
+            key="etf_shop_gtt_amt",
+        )
+
+        def _shop_post(rows: list[dict[str, Any]]) -> None:
+            top = top_etf_shop_lists(rows, n=5)
+            c1, c2, c3 = st.columns(3)
+            cards = [
+                (c1, "Top 5 Below 20 DMA", top["by_dma20"], "pct_vs_dma20", "% vs 20DMA"),
+                (c2, "Top 5 Lowest SRTV (124 DMA)", top["by_srtv"], "srtv", "SRTV"),
+                (c3, "Top 5 Near 52W Low", top["by_low52"], "pct_vs_low", "% vs 52W Low"),
+            ]
+            for col, heading, items, metric_key, label in cards:
+                with col:
+                    with st.container(border=True):
+                        st.subheader(heading, anchor=False)
+                        if not items:
+                            st.caption("No qualifying ETFs.")
+                        else:
+                            mini = [
+                                {
+                                    "Symbol": r["symbol"],
+                                    "CMP": r.get("cmp"),
+                                    label: r.get(metric_key),
+                                    "Units": units_for(gtt_amt, r.get("cmp")),
+                                    "Zone": r.get("gtt_output"),
+                                }
+                                for r in items
+                            ]
+                            st.dataframe(
+                                pd.DataFrame(mini),
+                                width="stretch",
+                                hide_index=True,
+                                alt=heading,
+                            )
+
+        _render_generic_scanner(
+            "etf_shop",
+            "GURU ETF SHOP",
+            user,
+            run_etf_shop_scan,
+            preset="etf_shop",
+            preset_label="Load 30 ETFs",
+            post_results_fn=_shop_post,
+        )
+    with tab_hold:
+        render_holdings_tab(_make_strategy_cfg("etf_shop_equity", "GURU ETF SHOP"), user)
+
+
+# ── 📂 Additional Strategies Renderers ───────────────────────────────────────────────────────
+
+
+def render_general_strategy_page(user: CurrentUser) -> None:
+    st.title("General Strategy Screener", anchor=False)
+    t1, t2 = st.tabs(["Guru Magic Breakout", "General Strategy Holdings"])
+    with t1:
+        _render_generic_scanner(
+            "general_strategy",
+            "General Guru Magic",
+            user,
+            run_darvas_scan,
+            preset="nifty50",
+            preset_label="Load NIFTY50",
+        )
+    with t2:
+        render_holdings_tab(_make_strategy_cfg("general_strategy_equity", "General Strategy"), user)
+
+
+def render_smart_business_page(user: CurrentUser) -> None:
+    st.title("GURU SMART BUSINESS", anchor=False)
+    tabs = st.tabs(
+        [
+            "Daily Dukaan (20DMA)",
+            "Daily Dukaan Holdings",
+            "LL ETF (52W / 3Y / 5Y)",
+            "LL ETF Holdings",
+            "EFF (52W / 3Y / 5Y)",
+            "EFF Holdings",
+        ]
+    )
+    with tabs[0]:
+        _render_generic_scanner(
+            "daily_dukaan",
+            "Daily Dukaan",
+            user,
+            run_etf_dma_scan,
+            preset="nifty50",
+            preset_label="Load NIFTY50",
+        )
+    with tabs[1]:
+        render_holdings_tab(_make_strategy_cfg("daily_dukaan_equity", "Daily Dukaan"), user)
+    with tabs[2]:
+        _render_generic_scanner(
+            "ll_etf",
+            "LL ETF Statistical Screener",
+            user,
+            run_ll_eff_scan,
+            preset="etf_shop",
+            preset_label="Load 30 ETFs",
+        )
+    with tabs[3]:
+        render_holdings_tab(_make_strategy_cfg("ll_etf_equity", "LL ETF"), user)
+    with tabs[4]:
+        _render_generic_scanner(
+            "eff",
+            "EFF Statistical Screener",
+            user,
+            run_ll_eff_scan,
+            preset="etf_shop",
+            preset_label="Load 30 ETFs",
+        )
+    with tabs[5]:
+        render_holdings_tab(_make_strategy_cfg("eff_equity", "EFF"), user)
+
+
+def render_ltha_page(user: CurrentUser) -> None:
+    st.title("Long Term Holding Stocks Analysis", anchor=False)
+    t_ana, t_hold = st.tabs(["LTHA LTVI Analysis", "LTHA Equity Holdings"])
+    with t_ana:
+        with st.expander("Screener.in Credentials (Optional — unlocks Promoter Pledged %)", expanded=False):
+            c1, c2 = st.columns(2)
+            sc_user = c1.text_input("Screener Email/Username", key="ltha_sc_user")
+            sc_pass = c2.text_input("Screener Password", type="password", key="ltha_sc_pass")
+        enrich20 = st.checkbox(
+            "Enrich Top 20 lowest LTVI stocks with official NSE 52W High/Low & Green/Red Zone",
+            value=True,
+            key="ltha_enrich20",
+        )
+        _render_generic_scanner(
+            "ltha",
+            "LTHA Fundamental Ranking",
+            user,
+            run_ltha_scan,
+            preset="nifty50",
+            preset_label="Load NIFTY50",
+            show_ref_date=False,
+            runner_kwargs={
+                "username": sc_user or None,
+                "password": sc_pass or None,
+                "enrich_top20": enrich20,
+            },
+            columns_order=[
+                "symbol",
+                "company_name",
+                "sector",
+                "current_price",
+                "ltvi",
+                "stock_pe",
+                "pb_ratio",
+                "pronw",
+                "pnsps",
+                "roce",
+                "roe",
+                "ronw",
+                "ev_ebitda",
+                "peg_ratio",
+                "marking",
+                "debt_equity",
+                "pledged_pct",
+                "high_52w",
+                "low_52w",
+                "zone",
+            ],
+        )
+    with t_hold:
+        render_holdings_tab(_make_strategy_cfg("ltha_equity", "LTHA Equity"), user)
+
+
+def render_valuation_page(user: CurrentUser) -> None:
+    st.title("Valuation Stocks Analysis", anchor=False)
+    t1, t2 = st.tabs(["Valuation Analysis", "Valuation Holdings"])
+    with t1:
+        render_fundamental_scanner_tab(user)
+    with t2:
+        render_holdings_tab(_make_strategy_cfg("valuation_equity", "Valuation Stocks"), user)
+
+
+def render_post_rd_page(user: CurrentUser) -> None:
+    st.title("Post RD Screener", anchor=False)
+    t_stk, t_etf, t_hold = st.tabs(["Post RD Stocks", "Post RD ETFs", "Post RD Holdings"])
+    with t_stk:
+        _render_generic_scanner(
+            "bps_stocks",
+            "Post RD Base Price (Stocks)",
+            user,
+            run_post_rd_scan,
+            preset="nifty50",
+            preset_label="Load NIFTY50",
+        )
+    with t_etf:
+        _render_generic_scanner(
+            "bps_etfs",
+            "Post RD Base Price (ETFs)",
+            user,
+            run_post_rd_scan,
+            preset="etf_shop",
+            preset_label="Load 30 ETFs",
+        )
+    with t_hold:
+        render_holdings_tab(_make_strategy_cfg("post_rd_equity", "Post RD"), user)
+
+
+def render_rsi_screener_page(user: CurrentUser) -> None:
+    st.title("RSI Screener (NSE MCP)", anchor=False)
+    t1, t2 = st.tabs(["RSI Screener", "RSI Screener Holdings"])
+    with t1:
+        rsi_len = st.number_input("RSI Period", min_value=5, max_value=50, value=14, key="guru_rsi_period")
+        _render_generic_scanner(
+            "rsi_screener",
+            "RSI Screener",
+            user,
+            run_rsi_screener_scan,
+            preset="nifty50",
+            preset_label="Load NIFTY50",
+            runner_kwargs={"rsi_period": int(rsi_len)},
+        )
+    with t2:
+        render_holdings_tab(_make_strategy_cfg("rsi_screener_equity", "RSI Screener"), user)
+
+
+def render_technicals_page(user: CurrentUser) -> None:
+    st.title("Technical Analysis", anchor=False)
+    tabs = st.tabs(
+        ["DMA Analysis", "EMA Analysis", "GURU BUY", "Discounted Price (SMC)", "ETF Technicals"]
+    )
+    with tabs[0]:
+        _render_generic_scanner(
+            "tech_dma",
+            "DMA Analysis",
+            user,
+            run_dma_scan,
+            preset="nifty50",
+            preset_label="Load NIFTY50",
+        )
+    with tabs[1]:
+        _render_generic_scanner(
+            "tech_ema",
+            "EMA Analysis",
+            user,
+            run_ema_scan,
+            preset="nifty50",
+            preset_label="Load NIFTY50",
+        )
+    with tabs[2]:
+        _render_generic_scanner(
+            "tech_guru_buy",
+            "GURU BUY (7x EMA2)",
+            user,
+            run_guru_buy_scan,
+            preset="nifty50",
+            preset_label="Load NIFTY50",
+        )
+    with tabs[3]:
+        swing_sz = st.slider(
+            "SMC Swing Lookback Window",
+            min_value=10,
+            max_value=100,
+            value=50,
+            step=5,
+            key="smc_swing_slider",
+        )
+        _render_generic_scanner(
+            "tech_smc",
+            "SMC Discounted Price & FVG",
+            user,
+            run_smc_scan,
+            preset="nifty50",
+            preset_label="Load NIFTY50",
+            runner_kwargs={"swing_size": int(swing_sz)},
+        )
+    with tabs[4]:
+        _render_generic_scanner(
+            "tech_etf",
+            "ETF 20-DMA Analysis",
+            user,
+            run_etf_dma_scan,
+            preset="etf_shop",
+            preset_label="Load 30 ETFs",
+        )
+
+
+def render_turtle_trading_page(user: CurrentUser) -> None:
+    st.title("Turtle Trading", anchor=False)
+    t1, t2 = st.tabs(["55D Breakout / 20D Low Scanner", "Turtle Trading Holdings"])
+    with t1:
+        _render_generic_scanner(
+            "turtle_trading",
+            "Turtle Trading 55D/20D",
+            user,
+            run_turtle_scan,
+            preset="nifty50",
+            preset_label="Load NIFTY50",
+        )
+    with t2:
+        render_holdings_tab(_make_strategy_cfg("turtle_equity", "Turtle Trading"), user)
+
+
+# ── 💼 Portfolio Renderers ───────────────────────────────────────────────────────────────────
+
+
+def render_my_holdings_page(user: CurrentUser) -> None:
+    st.title("My Holdings", anchor=False)
+    all_buys = storage.list_all_holding_buys_for_user(user_id=user.user_id)
+    all_sells = storage.list_all_holding_sells_for_user(user_id=user.user_id)
+
+    open_buys = [b for b in all_buys if float(b["remaining_qty"]) > 1e-9]
+    total_invested = sum(float(b["buy_price"]) * float(b["remaining_qty"]) for b in open_buys)
+    booked_profit = sum(float(s.get("booked_profit") or 0.0) for s in all_sells)
+
+    with st.container(border=True):
+        st.subheader("Unified Cross-Strategy Portfolio Summary", anchor=False)
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Total BUY Entries", len(all_buys), border=True)
+        m2.metric("Total SELL Txns", len(all_sells), border=True)
+        m3.metric("Open Base Investment", f"₹{total_invested:,.2f}", border=True)
+        m4.metric("Total Booked Profit", f"₹{booked_profit:+,.2f}", border=True)
+
+    asset_tabs = [
+        ("equity", "Equity"),
+        ("gold_silver", "Gold & Silver"),
+        ("etf", "ETFs"),
+        ("reits_invits", "REITs & InvITs"),
+    ]
+    tabs = st.tabs([lbl for _, lbl in asset_tabs])
+    for (atype, lbl), tab in zip(asset_tabs, tabs):
+        with tab:
+            render_holdings_tab(_make_strategy_cfg(f"my_{atype}", f"My {lbl}"), user)
+
+
+def render_broker_holdings_page(section_key: str, user: CurrentUser) -> None:
+    nav_item = GURU_NAV_BY_KEY[section_key]
+    st.title(nav_item.title, anchor=False)
+    prefix = section_key.replace("_holdings", "")
+    asset_tabs = [
+        (f"{prefix}_equity", "Equity"),
+        (f"{prefix}_gold_silver", "Gold & Silver"),
+        (f"{prefix}_etf", "ETFs"),
+        (f"{prefix}_reits_invits", "REITs & InvITs"),
+    ]
+    tabs = st.tabs([lbl for _, lbl in asset_tabs])
+    for (atype, lbl), tab in zip(asset_tabs, tabs):
+        with tab:
+            render_holdings_tab(_make_strategy_cfg(atype, f"{nav_item.title} - {lbl}"), user)
+
+
+def render_paiso_ka_jungle_page(user: CurrentUser) -> None:
+    st.title("Firstock Paiso Ka Jungle", anchor=False)
+    st.caption("Track SIP & lump-sum PED buckets in index and sectoral ETFs.")
+
+    plan_key = "pkj_peds"
+    saved = storage.load_user_plan(plan_key, user_id=user.user_id)
+    peds_raw = (saved or {}).get("peds")
+    if isinstance(peds_raw, list) and peds_raw:
+        peds = [(str(p["slug"]), str(p["label"])) for p in peds_raw if p.get("slug") and p.get("label")]
+    else:
+        peds = list(_PKJ_DEFAULT_PEDS)
+
+    with st.expander("Manage PED Buckets", icon=":material/add_circle:", expanded=False):
+        c1, c2 = st.columns([3, 1])
+        new_label = c1.text_input("New PED Name", placeholder="e.g. GOLDBEES PKP", key="pkj_new_ped_label")
+        if c2.button("Add PED", type="primary", key="pkj_add_ped_btn"):
+            clean = new_label.strip()
+            if clean:
+                slug = "pkj_" + re.sub(r"[^a-z0-9]+", "_", clean.lower()).strip("_")
+                if all(s != slug for s, _ in peds):
+                    peds.append((slug, clean))
+                    storage.save_user_plan(
+                        plan_key,
+                        {"peds": [{"slug": s, "label": l} for s, l in peds]},
+                        user_id=user.user_id,
+                    )
+                    st.success(f"Added PED '{clean}'.")
+                    st.rerun()
+
+    tabs = st.tabs([label for _, label in peds])
+    for (slug, label), tab in zip(peds, tabs):
+        with tab:
+            render_holdings_tab(_make_strategy_cfg(slug, label), user)
+
+
+GURU_PAGE_RENDERERS: dict[str, Callable[[CurrentUser], None]] = {
+    "nicolas_darvas": render_magic_box_page,
+    "khazana": render_peace_of_mind_page,
+    "etf_strategy": render_etf_strategy_page,
+    "reverse_db": render_reverse_box_page,
+    "bullish_candle": render_bullish_candle_page,
+    "heikin_ashi": render_heikin_ashi_page,
+    "etf_shop": render_etf_shop_page,
+    "general_strategy": render_general_strategy_page,
+    "guru_smart_business": render_smart_business_page,
+    "ltha": render_ltha_page,
+    "valuation_stocks": render_valuation_page,
+    "base_price_screener": render_post_rd_page,
+    "rsi_screener": render_rsi_screener_page,
+    "technicals": render_technicals_page,
+    "turtle_trading": render_turtle_trading_page,
+    "my_holdings": render_my_holdings_page,
+    "firstok_holdings": lambda u: render_broker_holdings_page("firstok_holdings", u),
+    "definedge_holdings": lambda u: render_broker_holdings_page("definedge_holdings", u),
+    "dhan_holdings": lambda u: render_broker_holdings_page("dhan_holdings", u),
+    "zerodha_holdings": lambda u: render_broker_holdings_page("zerodha_holdings", u),
+    "paiso_ka_jungle": render_paiso_ka_jungle_page,
+}

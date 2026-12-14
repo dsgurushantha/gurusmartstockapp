@@ -6,6 +6,7 @@ import streamlit as st
 
 from nifty_rsi.auth import require_user
 from nifty_rsi.fundamental_ui import FUNDAMENTAL_STRATEGY, render_fundamental_page
+from nifty_rsi.guru_ui import GURU_NAV_ITEMS, GURU_PAGE_RENDERERS
 from nifty_rsi.strategies import (
     STRATEGIES,
     STRATEGY_BY_KEY,
@@ -14,7 +15,7 @@ from nifty_rsi.strategies import (
 )
 
 st.set_page_config(
-    page_title="RSI & EMA Tracker",
+    page_title="GURU Smart Stock App",
     page_icon=":material/candlestick_chart:",
     layout="wide",
 )
@@ -53,6 +54,49 @@ with st.sidebar:
                     st.session_state.active_view = FUNDAMENTAL_STRATEGY.key
                     st.rerun()
 
+        for item in (i for i in GURU_NAV_ITEMS if i.group == "current"):
+            is_active = st.session_state.active_view == item.key
+            if st.button(
+                item.title,
+                key=f"nav_{item.key}",
+                icon=item.icon,
+                type="primary" if is_active else "secondary",
+                width="stretch",
+            ):
+                if not is_active:
+                    st.session_state.active_view = item.key
+                    st.rerun()
+
+    strat_keys = {i.key for i in GURU_NAV_ITEMS if i.group == "strategies"}
+    with st.expander("Strategies", expanded=st.session_state.active_view in strat_keys):
+        for item in (i for i in GURU_NAV_ITEMS if i.group == "strategies"):
+            is_active = st.session_state.active_view == item.key
+            if st.button(
+                item.title,
+                key=f"nav_{item.key}",
+                icon=item.icon,
+                type="primary" if is_active else "secondary",
+                width="stretch",
+            ):
+                if not is_active:
+                    st.session_state.active_view = item.key
+                    st.rerun()
+
+    port_keys = {i.key for i in GURU_NAV_ITEMS if i.group == "portfolio"}
+    with st.expander("Portfolio", expanded=st.session_state.active_view in port_keys):
+        for item in (i for i in GURU_NAV_ITEMS if i.group == "portfolio"):
+            is_active = st.session_state.active_view == item.key
+            if st.button(
+                item.title,
+                key=f"nav_{item.key}",
+                icon=item.icon,
+                type="primary" if is_active else "secondary",
+                width="stretch",
+            ):
+                if not is_active:
+                    st.session_state.active_view = item.key
+                    st.rerun()
+
     if current_user.is_admin:
         is_admin_view = st.session_state.active_view == "admin"
         if st.button(
@@ -84,6 +128,8 @@ with main_slot.container(key=f"view_root_{active_view}"):
         render_admin_page(current_user)
     elif active_view == FUNDAMENTAL_STRATEGY.key:
         render_fundamental_page(current_user)
+    elif active_view in GURU_PAGE_RENDERERS:
+        GURU_PAGE_RENDERERS[active_view](current_user)
     else:
         active_strategy = STRATEGY_BY_KEY.get(active_view, STRATEGIES[0])
         render_strategy_page(active_strategy, current_user)

@@ -209,6 +209,16 @@ def init_db(db_path: Path | None = None, db_url: str | None = None) -> None:
                 rows_json TEXT NOT NULL
             )
             """,
+            f"""
+            CREATE TABLE IF NOT EXISTS user_plans (
+                id {pk_def},
+                user_id TEXT NOT NULL DEFAULT '{DEFAULT_USER_ID}',
+                plan_key TEXT NOT NULL,
+                data_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE(user_id, plan_key)
+            )
+            """,
         ]
         for stmt in statements:
             _execute(conn, is_pg, stmt)
@@ -893,3 +903,216 @@ def load_latest_fundamental_scan(
         "stock_count": int(row["stock_count"]),
         "rows": rows,
     }
+
+
+def list_fundamental_scans(
+    strategy: str = "Fundamental Scanner",
+    user_id: str = DEFAULT_USER_ID,
+    limit: int = 15,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> list[dict[str, object]]:
+    """List saved strategy scan sessions for a user & strategy."""
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        rows = _execute(
+            conn,
+            is_pg,
+            """
+            SELECT id, name, source_filename, created_at, stock_count
+            FROM fundamental_snapshots
+            WHERE user_id = ? AND strategy = ?
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (user_id, strategy, limit),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def load_fundamental_scan_by_id(
+    scan_id: int,
+    user_id: str = DEFAULT_USER_ID,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> dict[str, object] | None:
+    """Load one saved strategy scan session by ID."""
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        row = _execute(
+            conn,
+            is_pg,
+            """
+            SELECT id, name, source_filename, created_at, stock_count, rows_json
+            FROM fundamental_snapshots
+            WHERE id = ? AND user_id = ?
+            """,
+            (scan_id, user_id),
+        ).fetchone()
+    if row is None:
+        return None
+    try:
+        rows = json.loads(row["rows_json"])
+    except Exception:
+        rows = []
+    return {
+        "id": int(row["id"]),
+        "name": row["name"],
+        "source_filename": row["source_filename"],
+        "created_at": row["created_at"],
+        "stock_count": int(row["stock_count"]),
+        "rows": rows,
+    }
+
+
+def delete_fundamental_scan(
+    scan_id: int,
+    user_id: str = DEFAULT_USER_ID,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> None:
+    """Delete a saved strategy scan session."""
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(
+            conn,
+            is_pg,
+            "DELETE FROM fundamental_snapshots WHERE id = ? AND user_id = ?",
+            (scan_id, user_id),
+        )
+
+
+def save_user_plan(
+    plan_key: str,
+    data: dict[str, object],
+    user_id: str = DEFAULT_USER_ID,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> None:
+    """Save or update a per-user strategy configuration/plan (e.g. Tension-Free plan)."""
+    init_db(db_path=db_path, db_url=db_url)
+    now_iso = datetime.now().isoformat(timespec="seconds")
+    payload = json.dumps(data, default=str)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(
+            conn,
+            is_pg,
+            """
+            INSERT INTO user_plans (user_id, plan_key, data_json, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(user_id, plan_key) DO UPDATE SET
+                data_json = excluded.data_json,
+                updated_at = excluded.updated_at
+            """,
+            (user_id, plan_key, payload, now_iso),
+        )
+
+
+def load_user_plan(
+    plan_key: str,
+    user_id: str = DEFAULT_USER_ID,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> dict[str, object] | None:
+    """Load a per-user saved plan JSON dictionary, or None."""
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        row = _execute(
+            conn,
+            is_pg,
+            "SELECT data_json FROM user_plans WHERE user_id = ? AND plan_key = ?",
+            (user_id, plan_key),
+        ).fetchone()
+    if row is None:
+        return None
+    try:
+        parsed = json.loads(row["data_json"])
+        return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        return None
+
+
+def delete_user_plan(
+    plan_key: str,
+    user_id: str = DEFAULT_USER_ID,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> None:
+    """Delete a saved user plan."""
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(
+            conn,
+            is_pg,
+            "DELETE FROM user_plans WHERE user_id = ? AND plan_key = ?",
+            (user_id, plan_key),
+        )
+
+
+def list_all_holding_buys_for_user(
+    user_id: str = DEFAULT_USER_ID,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> list[dict[str, object]]:
+    """List ALL BUY positions across all strategies/assets for one user."""
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        buys = _execute(
+            conn,
+            is_pg,
+            """
+            SELECT id, strategy, symbol, company_name, buy_price, buy_qty, buy_date, notes, created_at
+            FROM holdings_buys
+            WHERE user_id = ?
+            ORDER BY buy_date DESC, id DESC
+            """,
+            (user_id,),
+        ).fetchall()
+        sells = _execute(
+            conn,
+            is_pg,
+            """
+            SELECT buy_id, SUM(sell_qty) AS sold_qty
+            FROM holdings_sells
+            WHERE user_id = ?
+            GROUP BY buy_id
+            """,
+            (user_id,),
+        ).fetchall()
+    sold_by_buy = {int(s["buy_id"]): float(s["sold_qty"] or 0.0) for s in sells}
+    enriched = []
+    for row in buys:
+        item = dict(row)
+        buy_id = int(item["id"])
+        sold_qty = sold_by_buy.get(buy_id, 0.0)
+        rem_qty = max(float(item["buy_qty"]) - sold_qty, 0.0)
+        item["sold_qty"] = round(sold_qty, 4)
+        item["remaining_qty"] = round(rem_qty, 4)
+        enriched.append(item)
+    return enriched
+
+
+def list_all_holding_sells_for_user(
+    user_id: str = DEFAULT_USER_ID,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> list[dict[str, object]]:
+    """List ALL SELL transactions across all strategies/assets for one user."""
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        rows = _execute(
+            conn,
+            is_pg,
+            """
+            SELECT s.id, s.buy_id, s.strategy, s.symbol, s.sell_price, s.sell_qty,
+                   s.sell_date, s.notes, s.created_at,
+                   b.buy_price, b.company_name,
+                   ((s.sell_price - b.buy_price) * s.sell_qty) AS booked_profit
+            FROM holdings_sells s
+            LEFT JOIN holdings_buys b ON b.id = s.buy_id
+            WHERE s.user_id = ?
+            ORDER BY s.sell_date DESC, s.id DESC
+            """,
+            (user_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]

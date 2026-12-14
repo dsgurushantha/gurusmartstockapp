@@ -7,6 +7,7 @@ import time
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
+from typing import Callable
 from urllib.parse import quote
 
 import pandas as pd
@@ -939,10 +940,40 @@ def _build_symbol_lookup(
         sym = getattr(item, "symbol", None)
         if sym:
             lookup[sym] = (getattr(item, "company_name", sym), getattr(item, "current_price", None))
+
+    # Also incorporate cached GURU strategy scan results and known ETF/REIT names.
+    from nifty_rsi.strategy_engines import ETF_UNDERLYING_MAP, REIT_INVIT_NAMES
+
+    for sym, comp in ETF_UNDERLYING_MAP.items():
+        lookup.setdefault(sym, (comp, None))
+    for sym, comp in REIT_INVIT_NAMES.items():
+        lookup.setdefault(sym, (comp, None))
+
+    guru_cache = (
+        st.session_state.get("guru_scanner_state", {}).get(user.user_id, {})
+    )
+    if isinstance(guru_cache, dict):
+        for bucket in guru_cache.values():
+            if isinstance(bucket, dict):
+                for row in bucket.get("results", []):
+                    if isinstance(row, dict) and row.get("symbol") and not row.get("error"):
+                        sym = str(row["symbol"])
+                        cname = str(row.get("company_name") or row.get("underlying") or sym)
+                        px = row.get("current_price") or row.get("cmp")
+                        if px is not None:
+                            try:
+                                px = float(px)
+                            except (TypeError, ValueError):
+                                px = None
+                        lookup[sym] = (cname, px)
     return lookup
 
 
-def render_holdings_tab(strategy: StrategyConfig, user: CurrentUser) -> None:
+def render_holdings_tab(
+    strategy: StrategyConfig,
+    user: CurrentUser,
+    after_open_positions_fn: Callable[[list[dict[str, object]]], None] | None = None,
+) -> None:
     """Render the persistent Holdings portfolio tracker (BUY entries + SELL txns)."""
     k = strategy.key
     st.caption(
@@ -1077,6 +1108,19 @@ def render_holdings_tab(strategy: StrategyConfig, user: CurrentUser) -> None:
             for res in fetched:
                 if res.current_price is not None:
                     live_prices[res.symbol] = float(res.current_price)
+            missing_syms = [s for s in open_syms if s not in live_prices]
+            if missing_syms:
+                try:
+                    from nifty_rsi import nse_mcp_client
+
+                    reit_quotes = nse_mcp_client.fetch_official_52w_reit(
+                        missing_syms, workers=4, pauses=(0,)
+                    )
+                    for sym, q in reit_quotes.items():
+                        if q.get("current_price") is not None:
+                            live_prices[sym] = float(q["current_price"])
+                except Exception:
+                    pass
             strat_price_info["fetched_at"] = time.time()
             strat_price_info["last_trading_date"] = extract_last_trading_date(fetched)
         st.rerun()
@@ -1207,6 +1251,9 @@ def render_holdings_tab(strategy: StrategyConfig, user: CurrentUser) -> None:
                 },
                 alt=f"{strategy.title} holdings BUY positions table",
             )
+
+    if after_open_positions_fn is not None:
+        after_open_positions_fn(open_buys)
 
     # Record SELL Transaction Expander
     if open_buys:
