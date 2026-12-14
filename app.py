@@ -4,15 +4,20 @@ from __future__ import annotations
 
 import streamlit as st
 
+from nifty_rsi import storage
 from nifty_rsi.auth import require_user
 from nifty_rsi.fundamental_ui import FUNDAMENTAL_STRATEGY, render_fundamental_page
-from nifty_rsi.guru_ui import GURU_NAV_ITEMS, GURU_PAGE_RENDERERS
-from nifty_rsi import storage
+from nifty_rsi.guru_ui import GURU_NAV_BY_KEY, GURU_NAV_ITEMS, GURU_PAGE_RENDERERS
 from nifty_rsi.strategies import (
     STRATEGIES,
     STRATEGY_BY_KEY,
     render_admin_page,
     render_strategy_page,
+)
+from nifty_rsi.ui_theme import (
+    inject_global_theme,
+    render_hero_banner,
+    render_sidebar_brand,
 )
 
 st.set_page_config(
@@ -29,12 +34,14 @@ def _warm_db() -> bool:
 
 
 _warm_db()
+inject_global_theme()
 current_user = require_user()
 
 if "active_view" not in st.session_state:
     st.session_state.active_view = STRATEGIES[0].key
 
 with st.sidebar:
+    render_sidebar_brand(storage.get_backend_name())
     with st.expander("Current Strategies", expanded=True):
         with st.expander("RSI & EMA tracker", expanded=True):
             for strategy in STRATEGIES:
@@ -148,8 +155,50 @@ else:
     stale_css_slot.empty()
     (slot_1 if active_slot_idx == 0 else slot_0).empty()
 
+def _render_active_banner(view_key: str) -> None:
+    if view_key == "admin":
+        render_hero_banner(
+            "Admin Overview",
+            "Inspect database backend, OIDC session state, and per-user persisted workspace totals.",
+            ["Admin", storage.get_backend_name(), "Multi-User"],
+            category="ADMINISTRATION",
+            theme="theme-portfolio",
+        )
+    elif view_key == FUNDAMENTAL_STRATEGY.key:
+        render_hero_banner(
+            FUNDAMENTAL_STRATEGY.title,
+            "Live/latest official NSE prices & 52W ranges paired with Screener.in fundamental ratios and LTVI/Marking.",
+            ["NSE MCP", "NSE Quote API", "Screener.in"],
+            category="FUNDAMENTALS",
+            theme="theme-fundamental",
+        )
+    elif view_key in GURU_NAV_BY_KEY:
+        nav = GURU_NAV_BY_KEY[view_key]
+        if nav.group == "portfolio":
+            theme, cat, badges = "theme-portfolio", "PORTFOLIO & HOLDINGS", ["Holdings", "NSE Live P&L", "Persisted"]
+        elif view_key in ("etf_strategy", "reverse_db", "etf_shop"):
+            theme, cat, badges = "theme-etf", "ETF STRATEGIES", ["NSE MCP", "20/124 DMA", "SRTV"]
+        elif view_key in ("ltha", "valuation_stocks"):
+            theme, cat, badges = "theme-fundamental", "LONG-TERM & VALUATION", ["Screener.in", "LTVI", "NSE 52W"]
+        elif nav.group == "current":
+            theme, cat, badges = "theme-guru", "CURRENT STRATEGIES", ["NSE MCP", "NSE 52W", "Holdings"]
+        else:
+            theme, cat, badges = "theme-tech", "STRATEGY SCANNER", ["NSE MCP", "NSE Official", "Holdings"]
+        render_hero_banner(nav.title, nav.description, badges, category=cat, theme=theme)
+    else:
+        strat = STRATEGY_BY_KEY.get(view_key, STRATEGIES[0])
+        render_hero_banner(
+            strat.title,
+            strat.description,
+            ["NSE MCP", "RSI (14)", "EMA 10 / 20"],
+            category="RSI & EMA TRACKER",
+            theme="theme-tech",
+        )
+
+
 target_slot = slot_0 if active_slot_idx == 0 else slot_1
 with target_slot.container(key=f"view_root_{active_view}"):
+    _render_active_banner(active_view)
     if active_view == "admin" and current_user.is_admin:
         render_admin_page(current_user)
     elif active_view == FUNDAMENTAL_STRATEGY.key:

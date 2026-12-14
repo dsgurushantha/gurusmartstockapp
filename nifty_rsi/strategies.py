@@ -1402,7 +1402,6 @@ def render_holdings_tab(
 
 def render_strategy_page(strategy: StrategyConfig, user: CurrentUser) -> None:
     """Render a strategy's Screener and Holdings tabs."""
-    st.title(strategy.title, anchor=False)
     tab_screener, tab_holdings = st.tabs([strategy.title, strategy.holdings_title])
     with tab_screener:
         render_screener_tab(strategy, user)
@@ -1412,7 +1411,6 @@ def render_strategy_page(strategy: StrategyConfig, user: CurrentUser) -> None:
 
 def render_admin_page(user: CurrentUser) -> None:
     """Render Admin Overview showing DB backend, auth mode, and per-user data summary."""
-    st.title("Admin Overview", anchor=False)
     st.caption(f"Signed in as **{user.display_name}** (`{user.user_id}`)")
 
     backend = storage.get_backend_name()

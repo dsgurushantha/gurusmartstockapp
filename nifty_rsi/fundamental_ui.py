@@ -14,6 +14,7 @@ from nifty_rsi.auth import CurrentUser
 from nifty_rsi.fundamental_aggregator import FundamentalAggregator
 from nifty_rsi.fundamental_models import StockData
 from nifty_rsi.strategies import StrategyConfig, _invalidate_db_caches, render_holdings_tab
+from nifty_rsi.ui_theme import style_scanner_dataframe
 
 FUNDAMENTAL_STRATEGY = StrategyConfig(
     key="fundamental_scanner",
@@ -612,7 +613,7 @@ def render_fundamental_scanner_tab(user: CurrentUser) -> None:
             )
 
         event = st.dataframe(
-            df_filtered,
+            style_scanner_dataframe(df_filtered),
             width="stretch",
             hide_index=True,
             on_select="rerun",
@@ -653,7 +654,6 @@ def render_fundamental_scanner_tab(user: CurrentUser) -> None:
 
 def render_fundamental_page(user: CurrentUser) -> None:
     """Render Fundamental Scanner and its parallel Holdings tab."""
-    st.title(FUNDAMENTAL_STRATEGY.title, anchor=False)
     tab_scanner, tab_holdings = st.tabs(
         [FUNDAMENTAL_STRATEGY.title, FUNDAMENTAL_STRATEGY.holdings_title],
         key="tabs_fundamental_page",

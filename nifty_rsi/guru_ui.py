@@ -27,6 +27,7 @@ from nifty_rsi.strategies import (
     _invalidate_db_caches,
     render_holdings_tab,
 )
+from nifty_rsi.ui_theme import style_scanner_dataframe
 from nifty_rsi.strategy_engines import (
     DEFAULT_BANKNIFTY_SYMBOLS,
     DEFAULT_ETF_SHOP_SYMBOLS,
@@ -556,7 +557,7 @@ def _render_generic_scanner(
         _render_links_bar(sel_sym, scan_key)
 
         evt = st.dataframe(
-            df_show,
+            style_scanner_dataframe(df_show),
             width="stretch",
             hide_index=True,
             on_select="rerun",
@@ -652,7 +653,7 @@ def _render_advanced_box_and_plan(
                 )
             if range_rows:
                 st.dataframe(
-                    pd.DataFrame(range_rows),
+                    style_scanner_dataframe(pd.DataFrame(range_rows)),
                     width="stretch",
                     hide_index=True,
                     alt=f"{brand} ±2.75% accumulation range analysis",
@@ -714,7 +715,6 @@ def _render_advanced_box_and_plan(
 
 
 def render_magic_box_page(user: CurrentUser) -> None:
-    st.title("GURU Magic BOX Strategy", anchor=False)
     tabs = st.tabs(
         [
             "NIFTY50 Strategy",
@@ -817,7 +817,6 @@ def render_magic_box_page(user: CurrentUser) -> None:
 
 
 def render_peace_of_mind_page(user: CurrentUser) -> None:
-    st.title("GURU Peace Of Mind Strategy", anchor=False)
     tabs = st.tabs(
         [
             "GURU POM NIFTY50",
@@ -872,7 +871,6 @@ def render_peace_of_mind_page(user: CurrentUser) -> None:
 
 
 def render_etf_strategy_page(user: CurrentUser) -> None:
-    st.title("GURU ETF Strategy", anchor=False)
     tabs = st.tabs(
         [
             "20DMA ETF SHOP DAILY",
@@ -946,7 +944,6 @@ def render_etf_strategy_page(user: CurrentUser) -> None:
 
 
 def render_reverse_box_page(user: CurrentUser) -> None:
-    st.title("GURU Reverse BOX Strategy", anchor=False)
     tab_scan, tab_hold = st.tabs(
         ["GURU Reverse BOX Scan", "GURU Reverse BOX Holdings"],
         key="tabs_reverse_db",
@@ -968,7 +965,6 @@ def render_reverse_box_page(user: CurrentUser) -> None:
 
 
 def render_bullish_candle_page(user: CurrentUser) -> None:
-    st.title("GURU Bullish Candle Scanner", anchor=False)
     tabs = st.tabs(
         [
             "Bullish Candle Scanner",
@@ -1032,7 +1028,6 @@ def render_bullish_candle_page(user: CurrentUser) -> None:
 
 
 def render_heikin_ashi_page(user: CurrentUser) -> None:
-    st.title("GURU Heikin Ashi Candle Scanner", anchor=False)
     tabs = st.tabs(
         [
             "Heikin Ashi Scanner",
@@ -1097,7 +1092,6 @@ def render_heikin_ashi_page(user: CurrentUser) -> None:
 
 
 def render_etf_shop_page(user: CurrentUser) -> None:
-    st.title("GURU ETF SHOP", anchor=False)
     tab_shop, tab_hold = st.tabs(
         ["Today Buy Lists & All ETFs", "ETF SHOP Holdings"],
         key="tabs_etf_shop",
@@ -1163,7 +1157,6 @@ def render_etf_shop_page(user: CurrentUser) -> None:
 
 
 def render_general_strategy_page(user: CurrentUser) -> None:
-    st.title("General Strategy Screener", anchor=False)
     t1, t2 = st.tabs(
         ["Guru Magic Breakout", "General Strategy Holdings"],
         key="tabs_general_strategy",
@@ -1185,7 +1178,6 @@ def render_general_strategy_page(user: CurrentUser) -> None:
 
 
 def render_smart_business_page(user: CurrentUser) -> None:
-    st.title("GURU SMART BUSINESS", anchor=False)
     tabs = st.tabs(
         [
             "Daily Dukaan (20DMA)",
@@ -1240,7 +1232,6 @@ def render_smart_business_page(user: CurrentUser) -> None:
 
 
 def render_ltha_page(user: CurrentUser) -> None:
-    st.title("Long Term Holding Stocks Analysis", anchor=False)
     t_ana, t_hold = st.tabs(
         ["LTHA LTVI Analysis", "LTHA Equity Holdings"],
         key="tabs_ltha",
@@ -1299,7 +1290,6 @@ def render_ltha_page(user: CurrentUser) -> None:
 
 
 def render_valuation_page(user: CurrentUser) -> None:
-    st.title("Valuation Stocks Analysis", anchor=False)
     t1, t2 = st.tabs(
         ["Valuation Analysis", "Valuation Holdings"],
         key="tabs_valuation_stocks",
@@ -1314,7 +1304,6 @@ def render_valuation_page(user: CurrentUser) -> None:
 
 
 def render_post_rd_page(user: CurrentUser) -> None:
-    st.title("Post RD Screener", anchor=False)
     t_stk, t_etf, t_hold = st.tabs(
         ["Post RD Stocks", "Post RD ETFs", "Post RD Holdings"],
         key="tabs_base_price_screener",
@@ -1346,7 +1335,6 @@ def render_post_rd_page(user: CurrentUser) -> None:
 
 
 def render_rsi_screener_page(user: CurrentUser) -> None:
-    st.title("RSI Screener (NSE MCP)", anchor=False)
     t1, t2 = st.tabs(
         ["RSI Screener", "RSI Screener Holdings"],
         key="tabs_rsi_screener",
@@ -1370,7 +1358,6 @@ def render_rsi_screener_page(user: CurrentUser) -> None:
 
 
 def render_technicals_page(user: CurrentUser) -> None:
-    st.title("Technical Analysis", anchor=False)
     tabs = st.tabs(
         ["DMA Analysis", "EMA Analysis", "GURU BUY", "Discounted Price (SMC)", "ETF Technicals"],
         key="tabs_technicals",
@@ -1438,7 +1425,6 @@ def render_technicals_page(user: CurrentUser) -> None:
 
 
 def render_turtle_trading_page(user: CurrentUser) -> None:
-    st.title("Turtle Trading", anchor=False)
     t1, t2 = st.tabs(
         ["55D Breakout / 20D Low Scanner", "Turtle Trading Holdings"],
         key="tabs_turtle_trading",
@@ -1463,7 +1449,6 @@ def render_turtle_trading_page(user: CurrentUser) -> None:
 
 
 def render_my_holdings_page(user: CurrentUser) -> None:
-    st.title("My Holdings", anchor=False)
     all_buys = storage.list_all_holding_buys_for_user(user_id=user.user_id)
     all_sells = storage.list_all_holding_sells_for_user(user_id=user.user_id)
 
@@ -1494,7 +1479,6 @@ def render_my_holdings_page(user: CurrentUser) -> None:
 
 def render_broker_holdings_page(section_key: str, user: CurrentUser) -> None:
     nav_item = GURU_NAV_BY_KEY[section_key]
-    st.title(nav_item.title, anchor=False)
     prefix = section_key.replace("_holdings", "")
     asset_tabs = [
         (f"{prefix}_equity", "Equity"),
@@ -1510,7 +1494,6 @@ def render_broker_holdings_page(section_key: str, user: CurrentUser) -> None:
 
 
 def render_paiso_ka_jungle_page(user: CurrentUser) -> None:
-    st.title("Firstock Paiso Ka Jungle", anchor=False)
     st.caption("Track SIP & lump-sum PED buckets in index and sectoral ETFs.")
 
     plan_key = "pkj_peds"
