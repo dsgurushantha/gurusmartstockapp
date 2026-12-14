@@ -214,6 +214,84 @@ section[data-testid="stSidebar"] .stButton > button:not([kind="primary"]):hover 
     border-color: rgba(251, 191, 36, 0.45);
     background-image: linear-gradient(105deg, rgba(15, 23, 42, 0.94) 0%, rgba(20, 83, 45, 0.78) 54%, rgba(180, 83, 9, 0.36) 100%);
 }
+.guru-hero-banner.theme-cool {
+    background-color: #06182c;
+    border-color: rgba(34, 211, 238, 0.48);
+    background-image: linear-gradient(105deg, rgba(6, 24, 44, 0.95) 0%, rgba(14, 116, 144, 0.76) 54%, rgba(16, 185, 129, 0.34) 100%);
+}
+.cool-concept-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 0.72rem;
+    margin: 0.45rem 0 0.85rem 0;
+}
+.cool-concept-card {
+    background: linear-gradient(135deg, rgba(15, 23, 42, 0.92) 0%, rgba(14, 116, 144, 0.34) 100%);
+    border: 1px solid rgba(56, 189, 248, 0.38);
+    border-radius: 14px;
+    padding: 0.78rem 0.95rem;
+    color: #f8fafc;
+    box-shadow: 0 6px 20px rgba(8, 47, 73, 0.22);
+}
+.cool-concept-card .cc-label {
+    font-size: 0.69rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: #7dd3fc;
+    font-weight: 800;
+    margin-bottom: 0.2rem;
+}
+.cool-concept-card .cc-title {
+    font-size: 0.95rem;
+    font-weight: 800;
+    color: #ffffff;
+    margin-bottom: 0.18rem;
+}
+.cool-concept-card .cc-desc {
+    font-size: 0.75rem;
+    color: rgba(226, 232, 240, 0.88);
+    line-height: 1.35;
+}
+.cool-pick-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(205px, 1fr));
+    gap: 0.7rem;
+    margin: 0.35rem 0 0.9rem 0;
+}
+.cool-pick-card {
+    background: linear-gradient(145deg, rgba(6, 78, 59, 0.92) 0%, rgba(15, 23, 42, 0.95) 100%);
+    border: 1px solid rgba(52, 211, 153, 0.52);
+    border-radius: 14px;
+    padding: 0.72rem 0.9rem;
+    color: #ffffff;
+    box-shadow: 0 6px 18px rgba(5, 150, 105, 0.22);
+}
+.cool-pick-card .pk-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.4rem;
+}
+.cool-pick-card .pk-sym {
+    font-size: 0.98rem;
+    font-weight: 800;
+    color: #ecfdf5;
+}
+.cool-pick-card .pk-diff {
+    font-size: 0.76rem;
+    font-weight: 800;
+    color: #34d399;
+    background: rgba(16, 185, 129, 0.16);
+    border: 1px solid rgba(52, 211, 153, 0.4);
+    padding: 0.1rem 0.45rem;
+    border-radius: 999px;
+}
+.cool-pick-card .pk-meta {
+    font-size: 0.74rem;
+    color: rgba(209, 250, 229, 0.88);
+    margin-top: 0.28rem;
+    line-height: 1.4;
+}
 .guru-hero-banner .hero-crumb {
     font-size: 0.73rem;
     text-transform: uppercase;
@@ -405,6 +483,7 @@ _HERO_IMAGE_BY_THEME = {
     "theme-etf": "hero_etf.jpg",
     "theme-portfolio": "hero_holdings.jpg",
     "theme-login": "hero_login.jpg",
+    "theme-cool": "hero_cool_cool.jpg",
 }
 
 
@@ -435,6 +514,7 @@ def render_hero_banner(
             "theme-etf": "linear-gradient(100deg, rgba(4,47,46,0.95) 0%, rgba(15,118,110,0.74) 50%, rgba(6,78,59,0.24) 100%)",
             "theme-portfolio": "linear-gradient(100deg, rgba(15,23,42,0.95) 0%, rgba(20,83,45,0.78) 50%, rgba(20,83,45,0.24) 100%)",
             "theme-login": "linear-gradient(100deg, rgba(5,8,20,0.95) 0%, rgba(15,23,42,0.75) 50%, rgba(30,58,138,0.25) 100%)",
+            "theme-cool": "linear-gradient(100deg, rgba(4,19,38,0.95) 0%, rgba(14,116,144,0.74) 52%, rgba(5,150,105,0.22) 100%)",
         }
         ov = overlays.get(theme, overlays["theme-tech"])
         bg_override = (
@@ -463,6 +543,7 @@ def _signal_cell_style(val: object) -> str:
         return "color: #64748b;"
     positive_tokens = (
         "green",
+        "bull phase",
         "bullish",
         "strong buy",
         "buy",
@@ -477,9 +558,11 @@ def _signal_cell_style(val: object) -> str:
     )
     negative_tokens = (
         "red",
+        "bear phase",
         "bearish",
         "strong sell",
         "sell",
+        "avoid",
         "exit low",
         "below",
         "not buy",
@@ -487,7 +570,7 @@ def _signal_cell_style(val: object) -> str:
         "premium",
         "not above",
     )
-    if txt in ("near discount", "equilibrium", "hold / watch", "neutral"):
+    if txt in ("near discount", "equilibrium", "hold / watch", "neutral", "short history"):
         return "background-color: rgba(217, 119, 6, 0.14); color: #b45309; font-weight: 600;"
     if any(tok in txt for tok in negative_tokens):
         return "background-color: rgba(220, 38, 38, 0.14); color: #dc2626; font-weight: 700;"
@@ -586,6 +669,14 @@ def _ltvi_cell_style(val: object) -> str:
     return "color: #1d4ed8; font-weight: 700;"
 
 
+def _dma_cell_style(val: object) -> str:
+    try:
+        float(str(val))
+    except (TypeError, ValueError):
+        return ""
+    return "color: #0369a1; font-weight: 700;"
+
+
 def style_scanner_dataframe(df: pd.DataFrame):
     """Apply crisp color badges & numeric illumination to scanner tables while preserving raw values."""
     if df is None or df.empty or len(df) > 600:
@@ -603,6 +694,8 @@ def style_scanner_dataframe(df: pd.DataFrame):
             "gtt_output",
             "signal",
             "alert",
+            "output",
+            "car_rating",
             "guru_signal",
             "sig_7_22",
             "sig_all",
@@ -637,6 +730,7 @@ def style_scanner_dataframe(df: pd.DataFrame):
                 "pct_",
                 "change %",
                 "% from",
+                "diff_from_200_dma",
                 "qtr profit var",
                 "diff_3yr_pct",
                 "diff_5yr_pct",
@@ -690,6 +784,10 @@ def style_scanner_dataframe(df: pd.DataFrame):
     for ltvi_col in ("ltvi", "LTVI"):
         if ltvi_col in clean_df.columns:
             styler = styler.map(_ltvi_cell_style, subset=[ltvi_col])
+
+    dma_cols = [c for c in clean_df.columns if c.lower() in {"dma50", "dma100", "dma200"}]
+    if dma_cols:
+        styler = styler.map(_dma_cell_style, subset=dma_cols)
 
     return styler
 
@@ -917,13 +1015,15 @@ def render_fundamental_charts(df_filtered: pd.DataFrame, key_prefix: str = "fund
 
 def render_strategy_pulse_charts(df_show: pd.DataFrame, scan_key: str, title: str) -> None:
     """Dynamically render interactive Zone/Signal Donut + Top Metric Bar for GURU scanners."""
+    if scan_key == "cool_cool":
+        return
     if df_show is None or df_show.empty or len(df_show) < 2 or "symbol" not in df_show.columns:
         return
 
     sig_col = next(
         (
             c
-            for c in ("zone", "gtt_output", "signal", "breakout", "sig_all", "accumulate", "buy_signal", "marking")
+            for c in ("zone", "car_rating", "output", "gtt_output", "signal", "breakout", "sig_all", "accumulate", "buy_signal", "marking")
             if c in df_show.columns
         ),
         None,
@@ -931,7 +1031,7 @@ def render_strategy_pulse_charts(df_show: pd.DataFrame, scan_key: str, title: st
     num_col = next(
         (
             c
-            for c in ("ltvi", "srtv", "pct_vs_dma20", "pct_above_52w_low", "pct_from_52w_low", "pct_from_52w_high", "rsi", "current_price", "cmp")
+            for c in ("diff_from_200_dma", "ltvi", "srtv", "pct_vs_dma20", "pct_above_52w_low", "pct_from_52w_low", "pct_from_52w_high", "rsi", "current_price", "cmp")
             if c in df_show.columns
         ),
         None,
@@ -1026,3 +1126,113 @@ def render_admin_activity_chart(users_summary: list[dict[str, object]]) -> None:
         key="admin_user_activity_chart",
         alt="Comparison of watchlists, snapshots, BUY rows, and SELL transactions across users",
     )
+
+
+def render_cool_cool_highlights(rows: list[dict[str, object]], key_prefix: str = "cool_cool") -> None:
+    """Render glowing Triple-DMA + CAR summary strip and Top Bull-Run Picks ('Final List') cards."""
+    ok = [r for r in rows if not r.get("error")]
+    bull_all = [r for r in ok if "BULL" in str(r.get("output") or "")]
+    car_buy_all = [r for r in ok if r.get("car_rating") == "Buy/Average Out"]
+    final_picks = [
+        r
+        for r in bull_all
+        if r.get("car_rating") == "Buy/Average Out"
+    ]
+    final_picks.sort(key=lambda r: float(r.get("diff_from_200_dma") or 999.0))
+    short_hist = sum(1 for r in ok if r.get("car_rating") == "Short History")
+
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("🟢 BULL PHASE", len(bull_all), f"of {len(ok)} loaded", border=True)
+    m2.metric("💎 CAR Buy/Avg Out", len(car_buy_all), "10-day rising CAR", border=True)
+    m3.metric("🏆 Final List (Bull+Buy)", len(final_picks), "0.01% < Δ200DMA < 10%", border=True)
+    m4.metric("⏳ Short History (<10d)", short_hist, "Recent 364D High", border=True)
+
+    if final_picks:
+        top_cards = []
+        for r in final_picks[:8]:
+            sym = str(r.get("symbol", ""))
+            cmp_v = float(r.get("current_price") or 0.0)
+            diff_v = float(r.get("diff_from_200_dma") or 0.0)
+            pwh_v = r.get("prev_week_high")
+            pwh_txt = f"₹{float(pwh_v):,.2f}" if pwh_v is not None else "—"
+            top_cards.append(
+                f"""
+                <div class="cool-pick-card">
+                    <div class="pk-top">
+                        <span class="pk-sym">{sym}</span>
+                        <span class="pk-diff">+{diff_v:.2f}% vs 200D</span>
+                    </div>
+                    <div class="pk-meta">
+                        CMP: <b>₹{cmp_v:,.2f}</b> · Prev Wk High: <b>{pwh_txt}</b><br/>
+                        🟢 BULL PHASE · 💎 Buy/Average Out
+                    </div>
+                </div>
+                """
+            )
+        st.markdown(
+            "<div style='font-size:0.86rem;font-weight:800;color:#0f172a;margin:0.35rem 0 0.25rem 0;'>"
+            "🏆 Final List — Bull Phase + CAR Buy/Average Out Picks (Closest to 200 DMA First)</div>"
+            + f"<div class='cool-pick-grid'>{''.join(top_cards)}</div>",
+            unsafe_allow_html=True,
+        )
+
+    if ok:
+        chart_rows = []
+        pool = final_picks[:12] if len(final_picks) >= 3 else ok[:12]
+        for r in pool:
+            if r.get("diff_from_200_dma") is not None:
+                chart_rows.append(
+                    {
+                        "symbol": str(r["symbol"]),
+                        "Diff vs 200 DMA (%)": float(r["diff_from_200_dma"]),
+                        "Change %": float(r.get("pct_change") or 0.0),
+                    }
+                )
+        if chart_rows:
+            df_c = pd.DataFrame(chart_rows)
+            with st.expander("✨ Triple-DMA Distance & CAR Breakdown Charts", expanded=False):
+                c1, c2 = st.columns([1.35, 1])
+                with c1:
+                    st.echarts_chart(
+                        {
+                            "title": {"text": "Distance from 200 DMA (%) — Bull Sweet Spot (0.01%–10%)", "textStyle": {"fontSize": 13}},
+                            "tooltip": {"trigger": "axis"},
+                            "dataset": {"source": df_c},
+                            "xAxis": {"type": "category", "axisLabel": {"rotate": 28}},
+                            "yAxis": {"type": "value"},
+                            "series": [
+                                {
+                                    "type": "bar",
+                                    "name": "Diff vs 200 DMA (%)",
+                                    "encode": {"x": "symbol", "y": "Diff vs 200 DMA (%)"},
+                                    "markLine": {"silent": True, "data": [{"yAxis": 0}, {"yAxis": 10}]},
+                                }
+                            ],
+                        },
+                        height=265,
+                        key=f"{key_prefix}_dma_bar",
+                        alt="Percentage difference between current price and 200 DMA across scanned stocks",
+                    )
+                car_counts = pd.Series([str(r.get("car_rating") or "—") for r in ok]).value_counts().reset_index()
+                car_counts.columns = ["CAR Rating", "Count"]
+                with c2:
+                    st.echarts_chart(
+                        {
+                            "title": {"text": "CAR Rating Distribution", "left": "center", "textStyle": {"fontSize": 13}},
+                            "tooltip": {"trigger": "item"},
+                            "legend": {"bottom": 0},
+                            "dataset": {"source": car_counts},
+                            "series": [
+                                {
+                                    "name": "CAR Rating",
+                                    "type": "pie",
+                                    "radius": ["40%", "68%"],
+                                    "encode": {"itemName": "CAR Rating", "value": "Count"},
+                                    "label": {"formatter": "{b}: {c} ({d}%)"},
+                                }
+                            ],
+                        },
+                        height=265,
+                        key=f"{key_prefix}_car_pie",
+                        alt="Distribution of stocks by Cumulative Average Rule CAR Rating",
+                    )

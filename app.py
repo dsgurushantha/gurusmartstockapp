@@ -247,6 +247,8 @@ def _render_active_banner(view_key: str) -> None:
         nav = GURU_NAV_BY_KEY[view_key]
         if nav.group == "portfolio":
             theme, cat, badges = "theme-portfolio", "PORTFOLIO & HOLDINGS", ["Holdings", "NSE Live P&L", "Persisted"]
+        elif view_key == "cool_cool":
+            theme, cat, badges = "theme-cool", "CURRENT STRATEGIES · TRIPLE DMA & CAR", ["50/100/200 DMA", "CAR Rating", "Holdings"]
         elif view_key in ("etf_strategy", "reverse_db", "etf_shop"):
             theme, cat, badges = "theme-etf", "ETF STRATEGIES", ["NSE MCP", "20/124 DMA", "SRTV"]
         elif view_key in ("ltha", "valuation_stocks", "guru_smart_business", "base_price_screener"):

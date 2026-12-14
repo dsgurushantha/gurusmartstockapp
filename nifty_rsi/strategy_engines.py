@@ -1617,3 +1617,140 @@ def run_ltha_scan(
                     if hd and ld:
                         rec["zone"] = "🟢 Green" if ld > hd else "🔴 Red"
     return records
+
+
+def compute_car_rating(df: pd.DataFrame, ref_date: Optional[date] = None) -> Tuple[str, Optional[str]]:
+    """Compute Cumulative Average Rule (CAR) Rating matching the GTT Google Sheet formula.
+
+    Finds ``high_date`` = date of the maximum daily ``High`` over ``[ref_date - 364d, ref_date]``
+    (fallback ``ref_date - 30d``), slices daily ``Close`` from ``high_date..ref_date``, builds the
+    expanding cumulative average, and checks whether the latest 10 trading days' cumulative
+    averages are strictly rising day-over-day (``Buy/Average Out`` vs ``Avoid/Hold``; ``Short History``
+    if fewer than 10 closing sessions exist since ``high_date``).
+    """
+    if df is None or df.empty or "Close" not in df.columns or "High" not in df.columns:
+        return "Short History", None
+
+    rd = ref_date or df.index[-1].date()
+    d = _clip_history(df, rd)
+    if d.empty:
+        return "Short History", None
+
+    w_start = rd - timedelta(days=364)
+    raw_high = d[d.index.date >= w_start]
+    high_series = raw_high["High"].dropna().astype(float) if not raw_high.empty else pd.Series(dtype=float)
+
+    if not high_series.empty:
+        high_date = pd.Timestamp(high_series.idxmax()).date()
+    else:
+        high_date = rd - timedelta(days=30)
+
+    closes = d[d.index.date >= high_date]["Close"].dropna().astype(float)
+    if len(closes) < 10:
+        return "Short History", high_date.isoformat()
+
+    cum_avgs = closes.expanding().mean().tolist()
+    last_10 = list(reversed(cum_avgs[-10:]))  # newest first, matching ORDER BY date DESC LIMIT 10
+    strictly_rising = all(last_10[i] > last_10[i + 1] for i in range(9)) and last_10[9] > 0.0
+    return ("Buy/Average Out" if strictly_rising else "Avoid/Hold"), high_date.isoformat()
+
+
+def run_cool_cool_scan(
+    symbols: Iterable[str],
+    ref_date: Optional[date] = None,
+    name_hints: Optional[Dict[str, str]] = None,
+) -> List[Dict[str, Any]]:
+    """GURU COOL COOL STRATEGY: 50/100/200 DMA Bull-Phase + Cumulative Average Rule (CAR) via NSE."""
+    syms = list(dict.fromkeys(str(s).strip().upper() for s in symbols if str(s).strip()))
+    if not syms:
+        return []
+    rd = ref_date or today_ist()
+    ohlcv = nse_mcp_client.fetch_multi_ohlcv(syms, end=rd, days=520)
+    names = _resolve_names_bulk(syms, name_hints, None, ohlcv)
+    wk_start, wk_end = scan_week_bounds(rd, today_ist())
+
+    rows: List[Dict[str, Any]] = []
+    for sym in syms:
+        item = ohlcv.get(sym)
+        if not item:
+            rows.append({"symbol": sym, "company_name": names[sym], "error": "No NSE data"})
+            continue
+        df, cur_px, prev_close = _overlay_quote(item["df"], item.get("quote"), rd)
+        if df.empty or cur_px is None:
+            rows.append({"symbol": sym, "company_name": names[sym], "error": "No bars"})
+            continue
+
+        closes = df["Close"].dropna().astype(float).tolist()
+        pct_change = (
+            _r2(((cur_px - prev_close) * 100.0) / prev_close)
+            if (prev_close and prev_close > 0)
+            else None
+        )
+        dma50 = _r2(mean_of_last(closes, 50))
+        dma100 = _r2(mean_of_last(closes, 100))
+        dma200 = _r2(mean_of_last(closes, 200))
+        diff_200 = (
+            _r2(((cur_px - dma200) * 100.0) / dma200)
+            if (dma200 and dma200 > 0)
+            else None
+        )
+
+        is_bull_phase = (
+            dma50 is not None
+            and dma100 is not None
+            and dma200 is not None
+            and diff_200 is not None
+            and cur_px > dma50
+            and cur_px > dma100
+            and cur_px > dma200
+            and 0.01 < diff_200 < 10.0
+        )
+        output = "🟢 BULL PHASE" if is_bull_phase else "🔴 BEAR PHASE"
+
+        car_rating, high_364_date = compute_car_rating(df, rd)
+        pw_mask = (df.index.date >= wk_start) & (df.index.date <= wk_end)
+        pw_df = df[pw_mask]
+        if not pw_df.empty:
+            pwh = _r2(float(pw_df["High"].max()))
+            pwh_date = pw_df["High"].idxmax().date().isoformat()
+        else:
+            pwh = pwh_date = None
+        pct_diff_pwh = (
+            _r2(((cur_px - pwh) * 100.0) / pwh)
+            if (pwh and pwh > 0)
+            else None
+        )
+
+        rows.append(
+            {
+                "symbol": sym,
+                "company_name": names[sym],
+                "current_price": _r2(cur_px),
+                "prev_close": _r2(prev_close),
+                "pct_change": pct_change,
+                "dma50": dma50,
+                "dma100": dma100,
+                "dma200": dma200,
+                "diff_from_200_dma": diff_200,
+                "output": output,
+                "car_rating": car_rating,
+                "prev_week_high": pwh,
+                "prev_week_high_date": pwh_date,
+                "pct_diff_prev_wk_high": pct_diff_pwh,
+                "high_364_date": high_364_date,
+                "ref_date": df.index[-1].date().isoformat(),
+                "source": item.get("source", "NSE MCP"),
+                "error": None,
+            }
+        )
+
+    def _sort_key(r: Dict[str, Any]) -> Tuple[int, int, int, int, float]:
+        has_err = 1 if r.get("error") else 0
+        bull_rank = 0 if "BULL" in str(r.get("output") or "") else 1
+        car = str(r.get("car_rating") or "")
+        car_rank = 0 if car == "Buy/Average Out" else (1 if car == "Short History" else 2)
+        d200 = r.get("diff_from_200_dma")
+        return (has_err, bull_rank, car_rank, 1 if d200 is None else 0, float(d200 if d200 is not None else 9999.0))
+
+    return sorted(rows, key=_sort_key)
+

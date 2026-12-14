@@ -27,7 +27,11 @@ from nifty_rsi.strategies import (
     _invalidate_db_caches,
     render_holdings_tab,
 )
-from nifty_rsi.ui_theme import render_strategy_pulse_charts, style_scanner_dataframe
+from nifty_rsi.ui_theme import (
+    render_cool_cool_highlights,
+    render_strategy_pulse_charts,
+    style_scanner_dataframe,
+)
 from nifty_rsi.strategy_engines import (
     DEFAULT_BANKNIFTY_SYMBOLS,
     DEFAULT_ETF_SHOP_SYMBOLS,
@@ -35,6 +39,7 @@ from nifty_rsi.strategy_engines import (
     DEFAULT_REITS_INVITS,
     ETF_UNDERLYING_MAP,
     run_bullish_candle_scan,
+    run_cool_cool_scan,
     run_darvas_scan,
     run_dma_scan,
     run_ema_scan,
@@ -104,6 +109,26 @@ _ETF_SHOP_TABLE_COLS: list[str] = [
     "source",
 ]
 
+_COOL_COOL_TABLE_COLS: list[str] = [
+    "symbol",
+    "company_name",
+    "current_price",
+    "prev_close",
+    "pct_change",
+    "dma50",
+    "dma100",
+    "dma200",
+    "diff_from_200_dma",
+    "output",
+    "car_rating",
+    "prev_week_high",
+    "prev_week_high_date",
+    "pct_diff_prev_wk_high",
+    "high_364_date",
+    "ref_date",
+    "source",
+]
+
 
 def _build_strategy_col_config(df: pd.DataFrame) -> dict[str, Any]:
     """Return illuminated, human-labeled column_config preserving dataframe column keys."""
@@ -130,9 +155,17 @@ def _build_strategy_col_config(df: pd.DataFrame) -> dict[str, Any]:
         "prev_week_high": st.column_config.NumberColumn("Prev Wk High (₹)", format="₹%.2f"),
         "prev_week_high_date": st.column_config.TextColumn("Prev Wk High Date", width="small"),
         "pct_from_prev_wk_high": st.column_config.NumberColumn("% vs Prev Wk High", format="%+.2f%%"),
+        "pct_diff_prev_wk_high": st.column_config.NumberColumn("% vs Prev Wk High", format="%+.2f%%"),
         "prev_week_high_rounded": st.column_config.NumberColumn("Prev Wk High ₹↑", format="₹%.0f"),
         "breakout": st.column_config.CheckboxColumn("Breakout"),
         "dma20": st.column_config.NumberColumn("20 DMA (₹)", format="₹%.2f"),
+        "dma50": st.column_config.NumberColumn("50 DMA (₹)", format="₹%.2f"),
+        "dma100": st.column_config.NumberColumn("100 DMA (₹)", format="₹%.2f"),
+        "dma200": st.column_config.NumberColumn("200 DMA (₹)", format="₹%.2f"),
+        "diff_from_200_dma": st.column_config.NumberColumn("Diff from 200 DMA %", format="%+.2f%%"),
+        "output": st.column_config.TextColumn("Output", width="small"),
+        "car_rating": st.column_config.TextColumn("CAR Rating", width="medium"),
+        "high_364_date": st.column_config.TextColumn("364D High Date", width="small"),
         "cmp_minus_dma20": st.column_config.NumberColumn("CMP - 20 DMA", format="₹%+.2f"),
         "pct_vs_dma20": st.column_config.NumberColumn("% vs 20 DMA", format="%+.2f%%"),
         "dma124": st.column_config.NumberColumn("124 DMA (₹)", format="₹%.2f"),
@@ -204,6 +237,13 @@ GURU_NAV_ITEMS: tuple[GuruNavItem, ...] = (
         group="current",
         icon=":material/shopping_bag:",
         description="Complete ETF Shop dashboard with Today Buy top-5 lists (20 DMA, SRTV, 52W Low) and GTT units.",
+    ),
+    GuruNavItem(
+        key="cool_cool",
+        title="GURU COOL COOL STRATEGY",
+        group="current",
+        icon=":material/ac_unit:",
+        description="50/100/200 DMA Bull Phase scanner + Cumulative Average Rule (CAR) Rating & GTT Trigger with Holdings.",
     ),
     # 📂 Additional Strategies
     GuruNavItem(
@@ -337,6 +377,8 @@ def _default_inputs_for_preset(preset: str) -> list[file_parser.StockInput]:
         return _load_sample_symbols("niftynext50_stocks.csv")
     if preset == "niftylargecap250":
         return _load_sample_symbols("niftylargemidcap250_stocks.csv")
+    if preset == "nifty100":
+        return _load_sample_symbols("nifty100_cool_stocks.csv")
     if preset == "banknifty":
         return [file_parser.StockInput(s, s) for s in DEFAULT_BANKNIFTY_SYMBOLS]
     if preset == "gold_silver":
@@ -1264,6 +1306,110 @@ def render_etf_shop_page(user: CurrentUser) -> None:
             render_holdings_tab(_make_strategy_cfg("etf_shop_equity", "GURU ETF SHOP"), user)
 
 
+def render_cool_cool_page(user: CurrentUser) -> None:
+    """GURU COOL COOL STRATEGY: 50/100/200 DMA Bull Phase + CAR Rating + Dedicated Holdings."""
+    st.markdown(
+        """
+        <div class="cool-concept-strip">
+            <div class="cool-concept-card">
+                <div class="cc-label">1 · Triple DMA Stack</div>
+                <div class="cc-title">50 / 100 / 200 DMA</div>
+                <div class="cc-desc">Price &gt; all 3 DMAs with 0.01% &lt; Δ200 DMA &lt; 10% identifies early <b>🟢 BULL PHASE</b> leaders.</div>
+            </div>
+            <div class="cool-concept-card">
+                <div class="cc-label">2 · CAR Algorithm</div>
+                <div class="cc-title">Cumulative Average Rule</div>
+                <div class="cc-desc">Cumulative closing average since 364-day High strictly rising for 10 sessions → <b>Buy/Average Out</b>.</div>
+            </div>
+            <div class="cool-concept-card">
+                <div class="cc-label">3 · GTT Execution</div>
+                <div class="cc-title">Prev Week High Breakout</div>
+                <div class="cc-desc">Compares CMP vs Previous Week High Price &amp; Date via live official NSE API / MCP data.</div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    t1, t2 = st.tabs(
+        ["❄️ COOL COOL Strategy", "💼 COOL COOL Holdings"],
+        key="tabs_cool_cool_strategy",
+        on_change="rerun",
+    )
+
+    def _cool_filter(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        render_cool_cool_highlights(rows, "cool_cool")
+        c_search, c_filt = st.columns([1.2, 2.2])
+        q = c_search.text_input(
+            "Search COOL COOL",
+            placeholder="Filter by symbol or company name...",
+            key="cool_cool_search",
+            label_visibility="collapsed",
+        )
+        mode = c_filt.segmented_control(
+            "Signal filter",
+            options=[
+                "All",
+                "🏆 Final List (Bull + CAR Buy)",
+                "🟢 BULL PHASE",
+                "💎 CAR Buy/Avg Out",
+                "⏳ Short History",
+                "🔴 BEAR PHASE",
+            ],
+            default="All",
+            key="cool_cool_filter_mode",
+            label_visibility="collapsed",
+        )
+        out = list(rows)
+        if mode == "🏆 Final List (Bull + CAR Buy)":
+            out = [
+                r
+                for r in out
+                if "BULL" in str(r.get("output") or "") and r.get("car_rating") == "Buy/Average Out"
+            ]
+        elif mode == "🟢 BULL PHASE":
+            out = [r for r in out if "BULL" in str(r.get("output") or "")]
+        elif mode == "💎 CAR Buy/Avg Out":
+            out = [r for r in out if r.get("car_rating") == "Buy/Average Out"]
+        elif mode == "⏳ Short History":
+            out = [r for r in out if r.get("car_rating") == "Short History"]
+        elif mode == "🔴 BEAR PHASE":
+            out = [r for r in out if "BEAR" in str(r.get("output") or "")]
+
+        clean_q = q.strip().lower()
+        if clean_q:
+            out = [
+                r
+                for r in out
+                if clean_q in str(r.get("symbol", "")).lower()
+                or clean_q in str(r.get("company_name") or "").lower()
+            ]
+        return out
+
+    with t1:
+        if t1.open:
+            _render_generic_scanner(
+                "cool_cool",
+                "GURU COOL COOL STRATEGY",
+                user,
+                run_cool_cool_scan,
+                preset="nifty100",
+                preset_label="Load NIFTY100",
+                columns_order=_COOL_COOL_TABLE_COLS,
+                extra_filter_fn=_cool_filter,
+            )
+    with t2:
+        if t2.open:
+            render_holdings_tab(
+                _make_strategy_cfg(
+                    "cool_cool_equity",
+                    "GURU COOL COOL STRATEGY",
+                    sample_filename="nifty100_cool_stocks.csv",
+                ),
+                user,
+            )
+
+
 # ── 📂 Additional Strategies Renderers ───────────────────────────────────────────────────────
 
 
@@ -1652,6 +1798,7 @@ GURU_PAGE_RENDERERS: dict[str, Callable[[CurrentUser], None]] = {
     "bullish_candle": render_bullish_candle_page,
     "heikin_ashi": render_heikin_ashi_page,
     "etf_shop": render_etf_shop_page,
+    "cool_cool": render_cool_cool_page,
     "general_strategy": render_general_strategy_page,
     "guru_smart_business": render_smart_business_page,
     "ltha": render_ltha_page,
