@@ -13,8 +13,8 @@ from nifty_rsi import file_parser, storage
 from nifty_rsi.auth import CurrentUser
 from nifty_rsi.fundamental_aggregator import FundamentalAggregator
 from nifty_rsi.fundamental_models import StockData
-from nifty_rsi.strategies import StrategyConfig, _invalidate_db_caches, render_holdings_tab
-from nifty_rsi.ui_theme import render_fundamental_charts, style_scanner_dataframe
+from nifty_rsi.strategies import StrategyConfig, _db_cache_scope, _invalidate_db_caches, render_holdings_tab
+from nifty_rsi.ui_theme import render_fundamental_charts, render_section_emblem_header, style_scanner_dataframe
 
 FUNDAMENTAL_STRATEGY = StrategyConfig(
     key="fundamental_scanner",
@@ -398,6 +398,11 @@ def render_fundamental_scanner_tab(user: CurrentUser) -> None:
     st.caption(FUNDAMENTAL_STRATEGY.description)
 
     with st.container(border=True):
+        render_section_emblem_header(
+            "Stock list upload & NSE + Screener refresh",
+            "Uploaded files and scanned watchlists stay persisted for your next session.",
+            icon_file="icon_fundamental.jpg",
+        )
         mode_manual, mode_file = st.tabs(["Enter Symbols", "Upload File"])
         with mode_manual:
             default_txt = ", ".join(
@@ -562,6 +567,51 @@ def render_fundamental_scanner_tab(user: CurrentUser) -> None:
             )
             _invalidate_db_caches()
             st.success(f"Saved Fundamental Scanner snapshot #{snap_id}.")
+
+        saved_fund_snaps = storage.list_fundamental_scans(FUNDAMENTAL_STRATEGY.title, user_id=user.user_id)
+        if saved_fund_snaps:
+            f_hist = st.expander(
+                f"Saved snapshots ({len(saved_fund_snaps)})",
+                icon=":material/history:",
+                on_change="rerun",
+            )
+            if f_hist.open:
+                with f_hist:
+                    f_labels = {
+                        int(s["id"]): f"{s['name']} ({s['stock_count']} stocks) — {s['created_at']}"
+                        for s in saved_fund_snaps
+                    }
+                    with st.container(horizontal=True, vertical_alignment="bottom"):
+                        chosen_fid = st.selectbox(
+                            "Select saved snapshot",
+                            options=list(f_labels.keys()),
+                            format_func=lambda sid: f_labels[sid],
+                            key="fund_saved_snap_sel",
+                        )
+                        if st.button("Load", key="fund_load_snap_btn", icon=":material/history:"):
+                            loaded_f = storage.load_fundamental_scan_by_id(int(chosen_fid))
+                            if loaded_f is not None:
+                                loaded_models: list[StockData] = []
+                                for item in (loaded_f.get("rows") or []):
+                                    if isinstance(item, dict):
+                                        try:
+                                            loaded_models.append(StockData(**item))
+                                        except Exception:
+                                            pass
+                                f_state["results"] = loaded_models
+                                if loaded_models:
+                                    f_state["parsed_stocks"] = [
+                                        file_parser.StockInput(symbol=m.symbol, company_name=m.company_name)
+                                        for m in loaded_models
+                                    ]
+                                f_state["source_filename"] = loaded_f.get("source_filename")
+                                f_state["status_label"] = f"Loaded snapshot '{loaded_f['name']}' ({loaded_f['created_at']})"
+                                st.rerun()
+                        if st.button("Delete", key="fund_del_snap_btn", icon=":material/delete:"):
+                            storage.delete_fundamental_scan(int(chosen_fid))
+                            _invalidate_db_caches()
+                            st.toast("Snapshot deleted.", icon=":material/delete:")
+                            st.rerun()
 
     if len(results) == 1:
         _render_single_stock_card(results[0])

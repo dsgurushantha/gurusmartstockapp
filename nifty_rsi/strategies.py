@@ -23,6 +23,7 @@ from nifty_rsi.ui_theme import (
     render_admin_activity_chart,
     render_portfolio_charts,
     render_rsi_pulse_charts,
+    render_section_emblem_header,
 )
 
 SAMPLE_DIR = Path(__file__).resolve().parent.parent / "sample_data"
@@ -396,7 +397,11 @@ def render_screener_tab(strategy: StrategyConfig, user: CurrentUser) -> None:
 
     # Upload & Fetch Controls
     with st.container(border=True):
-        st.subheader("Stock list upload & NSE refresh", anchor=False)
+        render_section_emblem_header(
+            "Stock list upload & NSE refresh",
+            f"Uploaded CSV/XLSX/TXT or sample presets stay saved permanently for {strategy.title}.",
+            icon_file="icon_rsi.jpg",
+        )
         uploaded_file = st.file_uploader(
             f"Upload {strategy.title} stocks file (CSV, XLSX, or TXT)",
             type=["csv", "xlsx", "xls", "txt"],
@@ -1438,8 +1443,10 @@ def render_holdings_tab(
 ) -> None:
     """Render the persistent Holdings portfolio tracker (locked Base Investment & profit booking)."""
     k = strategy.key
-    st.caption(
-        f"Track your {strategy.title} positions — Base Investment stays locked at gross BUY cost while you harvest profits."
+    render_section_emblem_header(
+        strategy.holdings_title,
+        f"Track your {strategy.title} positions — Base Investment stays locked at gross BUY cost while you harvest profits.",
+        icon_file="icon_holdings.jpg",
     )
 
     scope = _db_cache_scope()

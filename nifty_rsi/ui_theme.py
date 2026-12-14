@@ -438,6 +438,104 @@ section[data-testid="stMain"] [data-testid="stExpander"]:hover {
 def inject_global_theme() -> None:
     """Inject the dual-mode UI theme stylesheet into the active Streamlit page."""
     st.markdown(GLOBAL_UI_CSS, unsafe_allow_html=True)
+    # Default miniature Nano Banana jewel icons beside every tab label across the app
+    strat_uri = _load_static_data_uri("icon_strategy.jpg")
+    hold_uri = _load_static_data_uri("icon_holdings.jpg")
+    if strat_uri or hold_uri:
+        s_bg = strat_uri or hold_uri
+        h_bg = hold_uri or strat_uri
+        tab_css = (
+            "<style>"
+            'section[data-testid="stMain"] .stTabs [data-baseweb="tab"]{'
+            "display:inline-flex !important;align-items:center !important;gap:0.42rem !important;"
+            "}"
+            'section[data-testid="stMain"] .stTabs [data-baseweb="tab"]::before{'
+            'content:"";display:inline-block;width:20px;height:20px;min-width:20px;'
+            "border-radius:6px;background-size:cover;background-position:center;"
+            "box-shadow:0 2px 6px rgba(15,23,42,0.35),0 0 8px rgba(56,189,248,0.28);"
+            f"background-image:url('{s_bg}');"
+            "}"
+            'section[data-testid="stMain"] .stTabs [data-baseweb="tab"]:nth-of-type(even)::before{'
+            f"background-image:url('{h_bg}');"
+            "}"
+            "</style>"
+        )
+        st.markdown(tab_css, unsafe_allow_html=True)
+
+
+def inject_view_tab_icons(view_key: str) -> None:
+    """Customize miniature tab jewel icons to match the active section/strategy."""
+    cool_uri = _load_static_data_uri("icon_cool.jpg")
+    fund_uri = _load_static_data_uri("icon_fundamental.jpg")
+    rsi_uri = _load_static_data_uri("icon_rsi.jpg")
+    hold_uri = _load_static_data_uri("icon_holdings.jpg")
+    strat_uri = _load_static_data_uri("icon_strategy.jpg")
+
+    odd_uri = strat_uri
+    even_uri = hold_uri or strat_uri
+    if view_key == "cool_cool" and cool_uri:
+        odd_uri = cool_uri
+    elif view_key in ("fundamental_scanner", "ltha", "valuation_stocks", "guru_smart_business", "base_price_screener") and fund_uri:
+        odd_uri = fund_uri
+    elif view_key in ("nifty50", "niftynext50", "niftylargecap250", "rsi_screener") and (rsi_uri or strat_uri):
+        odd_uri = rsi_uri or strat_uri
+    elif view_key in ("my_holdings", "firstok_holdings", "definedge_holdings", "dhan_holdings", "zerodha_holdings", "paiso_ka_jungle") and hold_uri:
+        odd_uri = hold_uri
+        even_uri = hold_uri
+
+    if view_key in ("bullish_candle", "heikin_ashi") and strat_uri and hold_uri:
+        css = (
+            "<style>"
+            'section[data-testid="stMain"] .stTabs [data-baseweb="tab"]::before{'
+            f"background-image:url('{hold_uri}') !important;"
+            "}"
+            'section[data-testid="stMain"] .stTabs [data-baseweb="tab"]:first-of-type::before{'
+            f"background-image:url('{strat_uri}') !important;"
+            "}"
+            "</style>"
+        )
+        st.markdown(css, unsafe_allow_html=True)
+        return
+
+    if odd_uri:
+        css = (
+            "<style>"
+            'section[data-testid="stMain"] .stTabs [data-baseweb="tab"]:nth-of-type(odd)::before{'
+            f"background-image:url('{odd_uri}') !important;"
+            "}"
+            'section[data-testid="stMain"] .stTabs [data-baseweb="tab"]:nth-of-type(even)::before{'
+            f"background-image:url('{even_uri}') !important;"
+            "}"
+            "</style>"
+        )
+        st.markdown(css, unsafe_allow_html=True)
+
+
+def render_section_emblem_header(
+    title: str,
+    subtitle: str = "",
+    icon_file: str = "icon_strategy.jpg",
+) -> None:
+    """Render a compact zero-indent section header with a glowing Nano Banana 3 mini-emblem."""
+    uri = _load_static_data_uri(icon_file) or _load_static_data_uri("brand_emblem.jpg")
+    img = (
+        f'<img src="{uri}" alt="" style="width:32px;height:32px;border-radius:9px;'
+        'object-fit:cover;box-shadow:0 3px 10px rgba(37,99,235,0.28);flex-shrink:0;" />'
+        if uri
+        else ""
+    )
+    sub_html = (
+        f'<div style="font-size:0.78rem;color:#64748b;margin-top:1px;">{subtitle}</div>'
+        if subtitle
+        else ""
+    )
+    html = (
+        '<div style="display:flex;align-items:center;gap:0.6rem;margin:0.15rem 0 0.55rem 0;">'
+        f"{img}"
+        f'<div><div style="font-size:1.06rem;font-weight:800;line-height:1.2;">{title}</div>{sub_html}</div>'
+        "</div>"
+    )
+    st.markdown(html, unsafe_allow_html=True)
 
 
 def render_sidebar_brand(db_backend: str) -> None:
@@ -1148,33 +1246,35 @@ def render_cool_cool_highlights(rows: list[dict[str, object]], key_prefix: str =
     m4.metric("⏳ Short History (<10d)", short_hist, "Recent 364D High", border=True)
 
     if final_picks:
-        top_cards = []
+        top_cards: list[str] = []
         for r in final_picks[:8]:
             sym = str(r.get("symbol", ""))
             cmp_v = float(r.get("current_price") or 0.0)
             diff_v = float(r.get("diff_from_200_dma") or 0.0)
             pwh_v = r.get("prev_week_high")
             pwh_txt = f"₹{float(pwh_v):,.2f}" if pwh_v is not None else "—"
+            cstart = r.get("car_buy_start_date") or "—"
             top_cards.append(
-                f"""
-                <div class="cool-pick-card">
-                    <div class="pk-top">
-                        <span class="pk-sym">{sym}</span>
-                        <span class="pk-diff">+{diff_v:.2f}% vs 200D</span>
-                    </div>
-                    <div class="pk-meta">
-                        CMP: <b>₹{cmp_v:,.2f}</b> · Prev Wk High: <b>{pwh_txt}</b><br/>
-                        🟢 BULL PHASE · 💎 Buy/Average Out
-                    </div>
-                </div>
-                """
+                f'<div class="cool-pick-card">'
+                f'<div class="pk-top"><span class="pk-sym">{sym}</span>'
+                f'<span class="pk-diff">+{diff_v:.2f}% vs 200D</span></div>'
+                f'<div class="pk-meta">CMP: <b>₹{cmp_v:,.2f}</b> · Prev Wk High: <b>{pwh_txt}</b><br/>'
+                f'CAR Start: <b>{cstart}</b> · 🟢 BULL PHASE</div>'
+                f"</div>"
             )
-        st.markdown(
-            "<div style='font-size:0.86rem;font-weight:800;color:#0f172a;margin:0.35rem 0 0.25rem 0;'>"
-            "🏆 Final List — Bull Phase + CAR Buy/Average Out Picks (Closest to 200 DMA First)</div>"
-            + f"<div class='cool-pick-grid'>{''.join(top_cards)}</div>",
-            unsafe_allow_html=True,
+        cool_uri = _load_static_data_uri("icon_cool.jpg")
+        mini_img = (
+            f'<img src="{cool_uri}" alt="" style="width:22px;height:22px;border-radius:6px;vertical-align:middle;margin-right:6px;" />'
+            if cool_uri
+            else ""
         )
+        hdr_html = (
+            '<div style="font-size:0.88rem;font-weight:800;margin:0.35rem 0 0.3rem 0;display:flex;align-items:center;">'
+            f"{mini_img}🏆 Final List — Bull Phase + CAR Buy/Average Out Picks"
+            "</div>"
+            f'<div class="cool-pick-grid">{"".join(top_cards)}</div>'
+        )
+        st.markdown(hdr_html, unsafe_allow_html=True)
 
     if ok:
         chart_rows = []

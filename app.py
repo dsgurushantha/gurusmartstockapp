@@ -16,6 +16,7 @@ from nifty_rsi.strategies import (
 )
 from nifty_rsi.ui_theme import (
     inject_global_theme,
+    inject_view_tab_icons,
     render_hero_banner,
     render_sidebar_brand,
 )
@@ -271,6 +272,7 @@ def _render_active_banner(view_key: str) -> None:
 
 target_slot = slot_0 if active_slot_idx == 0 else slot_1
 with target_slot.container(key=f"view_root_{active_view}"):
+    inject_view_tab_icons(active_view)
     _render_active_banner(active_view)
     if active_view == "admin" and current_user.is_admin:
         render_admin_page(current_user)

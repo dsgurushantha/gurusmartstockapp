@@ -24,11 +24,13 @@ from nifty_rsi.fundamental_ui import render_fundamental_scanner_tab
 from nifty_rsi.strategies import (
     SAMPLE_DIR,
     StrategyConfig,
+    _db_cache_scope,
     _invalidate_db_caches,
     render_holdings_tab,
 )
 from nifty_rsi.ui_theme import (
     render_cool_cool_highlights,
+    render_section_emblem_header,
     render_strategy_pulse_charts,
     style_scanner_dataframe,
 )
@@ -121,34 +123,48 @@ _COOL_COOL_TABLE_COLS: list[str] = [
     "diff_from_200_dma",
     "output",
     "car_rating",
+    "car_buy_start_date",
     "prev_week_high",
     "prev_week_high_date",
     "pct_diff_prev_wk_high",
+    "week52_low",
+    "week52_low_date",
+    "pct_above_52w_low",
+    "week52_high_date",
+    "week52_high",
+    "pct_from_52w_high",
     "high_364_date",
     "ref_date",
     "source",
 ]
 
 
+@st.cache_data(ttl=60, show_spinner=False)
+def _cached_list_guru_snapshots(
+    strategy: str, user_id: str, _scope: str
+) -> list[dict[str, Any]]:
+    return storage.list_fundamental_scans(strategy, user_id=user_id)
+
+
 def _build_strategy_col_config(df: pd.DataFrame) -> dict[str, Any]:
     """Return illuminated, human-labeled column_config preserving dataframe column keys."""
     labels = {
         "#": st.column_config.NumberColumn("#", format="%d", width="small"),
-        "symbol": st.column_config.TextColumn("Symbol", width="small"),
-        "company_name": st.column_config.TextColumn("Company", width="medium"),
-        "underlying": st.column_config.TextColumn("Underlying Asset", width="medium"),
-        "current_price": st.column_config.NumberColumn("Current Price (₹)", format="₹%.2f"),
-        "cmp": st.column_config.NumberColumn("CMP (₹)", format="₹%.2f"),
+        "symbol": st.column_config.TextColumn("Symbol", width="small", pinned=True),
+        "company_name": st.column_config.TextColumn("Company", width="medium", pinned=True),
+        "underlying": st.column_config.TextColumn("Underlying Asset", width="medium", pinned=True),
+        "current_price": st.column_config.NumberColumn("Current Price (₹)", format="₹%.2f", pinned=True),
+        "cmp": st.column_config.NumberColumn("CMP (₹)", format="₹%.2f", pinned=True),
         "prev_close": st.column_config.NumberColumn("Prev Close (₹)", format="₹%.2f"),
         "pct_change": st.column_config.NumberColumn("Change %", format="%+.2f%%"),
         "pct_prev_close_change": st.column_config.NumberColumn("Change %", format="%+.2f%%"),
         "week52_low": st.column_config.NumberColumn("52W Low (₹)", format="₹%.2f"),
         "week52_low_date": st.column_config.TextColumn("52W Low Date", width="small"),
-        "pct_above_52w_low": st.column_config.NumberColumn("% Above 52W Low", format="%+.2f%%"),
+        "pct_above_52w_low": st.column_config.NumberColumn("52W % from CMP", format="%+.2f%%"),
         "pct_vs_low": st.column_config.NumberColumn("% Above 52W Low", format="%+.2f%%"),
         "week52_high": st.column_config.NumberColumn("52W High (₹)", format="₹%.2f"),
         "week52_high_date": st.column_config.TextColumn("52W High Date", width="small"),
-        "pct_from_52w_high": st.column_config.NumberColumn("% From 52W High", format="%+.2f%%"),
+        "pct_from_52w_high": st.column_config.NumberColumn("% from 52W High", format="%+.2f%%"),
         "pct_from_high": st.column_config.NumberColumn("% From 52W High", format="%+.2f%%"),
         "zone": st.column_config.TextColumn("Zone", width="small"),
         "gtt_output": st.column_config.TextColumn("Zone", width="medium"),
@@ -165,6 +181,7 @@ def _build_strategy_col_config(df: pd.DataFrame) -> dict[str, Any]:
         "diff_from_200_dma": st.column_config.NumberColumn("Diff from 200 DMA %", format="%+.2f%%"),
         "output": st.column_config.TextColumn("Output", width="small"),
         "car_rating": st.column_config.TextColumn("CAR Rating", width="medium"),
+        "car_buy_start_date": st.column_config.TextColumn("CAR Buy Start Date", width="small"),
         "high_364_date": st.column_config.TextColumn("364D High Date", width="small"),
         "cmp_minus_dma20": st.column_config.NumberColumn("CMP - 20 DMA", format="₹%+.2f"),
         "pct_vs_dma20": st.column_config.NumberColumn("% vs 20 DMA", format="%+.2f%%"),
@@ -496,28 +513,40 @@ def _render_generic_scanner(
     columns_order: list[str] | None = None,
     extra_filter_fn: Callable[[list[dict[str, Any]]], list[dict[str, Any]]] | None = None,
     runner_kwargs: dict[str, Any] | None = None,
+    pre_table_fn: Callable[[list[dict[str, Any]]], None] | None = None,
     post_results_fn: Callable[[list[dict[str, Any]]], None] | None = None,
 ) -> None:
-    """Reusable full-featured strategy scanner UI with NSE MCP / Quote / Screener.in backend."""
+    """Reusable full-featured strategy scanner UI with persisted upload, snapshot archive & NSE backend."""
     state = _ensure_guru_state(scan_key, user, preset=preset)
     kw = dict(runner_kwargs or {})
+    section_icon = (
+        "icon_cool.jpg"
+        if scan_key == "cool_cool"
+        else ("icon_fundamental.jpg" if scan_key in ("ltha", "valuation_stocks", "post_rd") else "icon_strategy.jpg")
+    )
 
     with st.container(border=True):
+        render_section_emblem_header(
+            "Stock list upload & NSE refresh",
+            f"Uploaded CSV/XLSX/TXT or loaded presets are saved permanently to your account for {title}.",
+            icon_file=section_icon,
+        )
         tab_sym, tab_file = st.tabs(["Symbols & Preset", "Upload CSV / Excel / TXT"])
         with tab_sym:
             default_txt = ", ".join(s.symbol for s in state["stocks"])
             raw_syms = st.text_area(
                 "NSE symbols",
                 value=default_txt,
-                height=80,
+                height=78,
                 placeholder="RELIANCE, TCS, INFY or one per line...",
                 key=f"{scan_key}_sym_input",
             )
         with tab_file:
             uploaded = st.file_uploader(
-                f"Upload watchlist for {title}",
+                f"Upload {title} stocks file (CSV, XLSX, or TXT)",
                 type=["csv", "xlsx", "xls", "txt"],
                 key=f"{scan_key}_uploader",
+                help="Uploaded symbols are saved permanently to your account so you can refresh anytime without re-uploading.",
             )
             if uploaded is not None:
                 token = f"{uploaded.name}:{uploaded.size}"
@@ -536,7 +565,9 @@ def _render_generic_scanner(
                             source_filename=uploaded.name,
                             user_id=user.user_id,
                         )
-                        st.success(f"Loaded {len(parsed)} symbol(s) from '{uploaded.name}'.")
+                        st.success(
+                            f"Saved {len(parsed)} symbol(s) from '{uploaded.name}'. Click 'Fetch & Save from NSE' to pull latest trading-day data."
+                        )
 
         c_controls = st.container(horizontal=True, vertical_alignment="bottom")
         with c_controls:
@@ -550,9 +581,9 @@ def _render_generic_scanner(
                     key=f"{scan_key}_ref_date",
                 )
             run_clicked = st.button(
-                "Scan Latest (NSE)",
+                "Fetch & Save from NSE",
                 type="primary",
-                icon=":material/play_arrow:",
+                icon=":material/sync:",
                 key=f"{scan_key}_run_btn",
             )
             preset_clicked = st.button(
@@ -560,12 +591,12 @@ def _render_generic_scanner(
                 icon=":material/dataset:",
                 key=f"{scan_key}_preset_btn",
             )
-            refresh_clicked = st.button(
-                "Refresh Saved",
-                icon=":material/refresh:",
-                key=f"{scan_key}_refresh_btn",
-                disabled=len(state["results"]) == 0,
-            )
+
+        if state["stocks"]:
+            preview_syms = ", ".join(s.symbol for s in state["stocks"][:6])
+            suffix = f" (+{len(state['stocks']) - 6} more)" if len(state["stocks"]) > 6 else ""
+            src_name = state.get("source_filename") or f"preset_{preset}.csv"
+            st.caption(f"Saved list ({src_name}, {len(state['stocks'])} symbols): {preview_syms}{suffix}")
 
         if preset_clicked:
             preset_stocks = _default_inputs_for_preset(preset)
@@ -579,67 +610,176 @@ def _render_generic_scanner(
             )
             st.rerun()
 
-        if run_clicked or refresh_clicked:
-            if run_clicked:
-                parsed = _parse_text_symbols(raw_syms)
-                if not parsed:
-                    parsed = list(state["stocks"])
-                else:
-                    existing_names = {s.symbol: s.company_name for s in state["stocks"]}
-                    parsed = [
-                        file_parser.StockInput(s.symbol, existing_names.get(s.symbol, s.symbol))
-                        for s in parsed
-                    ]
-                    state["stocks"] = parsed
-            stocks_to_scan: list[file_parser.StockInput] = list(state["stocks"])
+        def _execute_and_persist_scan(stocks_to_scan: list[file_parser.StockInput]) -> None:
             if not stocks_to_scan:
                 st.warning("Enter or upload at least one valid NSE symbol.")
+                return
+            storage.save_watchlist(
+                strategy=scan_key,
+                stocks=stocks_to_scan,
+                source_filename=state.get("source_filename"),
+                user_id=user.user_id,
+            )
+            with st.spinner(f"Fetching official NSE data for {len(stocks_to_scan)} symbol(s)..."):
+                exec_kw = dict(kw)
+                if show_ref_date and ref_d is not None:
+                    exec_kw["ref_date"] = ref_d
+                exec_kw.setdefault(
+                    "name_hints",
+                    {s.symbol: s.company_name for s in stocks_to_scan if s.company_name and s.company_name != s.symbol},
+                )
+                import inspect
+
+                sig = inspect.signature(runner)
+                accepted = {k: v for k, v in exec_kw.items() if k in sig.parameters}
+                rows = runner([s.symbol for s in stocks_to_scan], **accepted)
+
+            snap_id = storage.save_fundamental_scan(
+                rows=rows,
+                strategy=scan_key,
+                name=f"{title} ({datetime.now().strftime('%d %b %H:%M')})",
+                source_filename=state.get("source_filename"),
+                user_id=user.user_id,
+            )
+            _invalidate_db_caches()
+            state["results"] = rows
+            state["status_label"] = (
+                f"Saved scan #{snap_id} ({len(rows)} items) at {datetime.now().strftime('%d %b %Y %H:%M:%S')}"
+            )
+            st.rerun()
+
+        if run_clicked:
+            parsed = _parse_text_symbols(raw_syms)
+            if not parsed:
+                parsed = list(state["stocks"])
             else:
-                storage.save_watchlist(
-                    strategy=scan_key,
-                    stocks=stocks_to_scan,
-                    source_filename=state.get("source_filename"),
-                    user_id=user.user_id,
-                )
-                with st.spinner(f"Fetching official NSE data for {len(stocks_to_scan)} symbol(s)..."):
-                    exec_kw = dict(kw)
-                    if show_ref_date and ref_d is not None:
-                        exec_kw["ref_date"] = ref_d
-                    exec_kw.setdefault(
-                        "name_hints",
-                        {s.symbol: s.company_name for s in stocks_to_scan if s.company_name and s.company_name != s.symbol},
-                    )
-                    # Call runner with only accepted kwargs cleanly
-                    import inspect
-
-                    sig = inspect.signature(runner)
-                    accepted = {k: v for k, v in exec_kw.items() if k in sig.parameters}
-                    rows = runner([s.symbol for s in stocks_to_scan], **accepted)
-
-                snap_id = storage.save_fundamental_scan(
-                    rows=rows,
-                    strategy=scan_key,
-                    name=f"{title} ({datetime.now().strftime('%d %b %H:%M')})",
-                    source_filename=state.get("source_filename"),
-                    user_id=user.user_id,
-                )
-                _invalidate_db_caches()
-                state["results"] = rows
-                state["status_label"] = (
-                    f"Saved scan #{snap_id} ({len(rows)} items) at {datetime.now().strftime('%d %b %Y %H:%M:%S')}"
-                )
-                st.rerun()
+                existing_names = {s.symbol: s.company_name for s in state["stocks"]}
+                parsed = [
+                    file_parser.StockInput(s.symbol, existing_names.get(s.symbol, s.symbol))
+                    for s in parsed
+                ]
+                state["stocks"] = parsed
+            _execute_and_persist_scan(list(state["stocks"]))
 
     results: list[dict[str, Any]] = list(state.get("results") or [])
     if state.get("status_label"):
         st.caption(str(state["status_label"]))
 
     if not results:
-        st.info(f"Click **Scan Latest (NSE)** to fetch live/latest NSE data for **{title}**.")
+        st.info(f"Click **Fetch & Save from NSE** to fetch live/latest NSE data for **{title}**.")
         return
 
     ok_rows = [r for r in results if not r.get("error")]
     err_rows = [r for r in results if r.get("error")]
+
+    # Build export dataframe cleanly from valid rows first
+    clean_base_rows = ok_rows if ok_rows else results
+    df_all_base = pd.DataFrame(clean_base_rows)
+    if columns_order and not df_all_base.empty:
+        c_ord = [c for c in columns_order if c in df_all_base.columns]
+        c_ext = [c for c in df_all_base.columns if c not in c_ord and c != "error"]
+        export_full_df = df_all_base[c_ord + c_ext]
+    elif not df_all_base.empty:
+        export_full_df = df_all_base[[c for c in df_all_base.columns if c != "error"]]
+    else:
+        export_full_df = df_all_base
+
+    # Refresh, Archive Named Snapshot, Saved Snapshots & Export Card (matching NIFTY50 RSI & EMA)
+    with st.container(border=True):
+        with st.container(horizontal=True, vertical_alignment="bottom"):
+            refresh_btn_clicked = st.button(
+                "Refresh Latest (NSE)",
+                icon=":material/refresh:",
+                key=f"{scan_key}_refresh_btn",
+                disabled=len(state["stocks"]) == 0,
+                help="Re-fetch your persisted symbol list from NSE based on the last trading day and save.",
+            )
+            snapshot_name = st.text_input(
+                "Archive snapshot name",
+                placeholder=f"Snapshot {datetime.now().strftime('%d %b %Y %H:%M')}",
+                key=f"{scan_key}_snap_name",
+            )
+            save_snap_clicked = st.button(
+                "Save Snapshot",
+                icon=":material/save:",
+                key=f"{scan_key}_save_snap_btn",
+            )
+            ts = datetime.now().strftime("%Y%m%d_%H%M")
+            st.download_button(
+                "Export CSV",
+                data=export_full_df.to_csv(index=False).encode("utf-8"),
+                file_name=f"{scan_key}_{ts}.csv",
+                mime="text/csv",
+                icon=":material/download:",
+                key=f"{scan_key}_csv",
+            )
+            st.download_button(
+                "Export XLSX",
+                data=_to_excel(export_full_df, scan_key),
+                file_name=f"{scan_key}_{ts}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                icon=":material/table_view:",
+                key=f"{scan_key}_xlsx",
+            )
+
+        if refresh_btn_clicked:
+            _execute_and_persist_scan(list(state["stocks"]))
+
+        if save_snap_clicked:
+            clean_name = snapshot_name.strip() or f"{title} ({datetime.now().strftime('%d %b %Y %H:%M')})"
+            saved_id = storage.save_fundamental_scan(
+                rows=results,
+                strategy=scan_key,
+                name=clean_name,
+                source_filename=state.get("source_filename"),
+                user_id=user.user_id,
+            )
+            _invalidate_db_caches()
+            state["status_label"] = f"Archived snapshot #{saved_id} at {datetime.now().strftime('%d %b %Y %H:%M:%S')}"
+            st.success(f"Archived snapshot #{saved_id} for '{title}'.")
+
+        saved_snaps = _cached_list_guru_snapshots(scan_key, user.user_id, _db_cache_scope())
+        if saved_snaps:
+            hist_exp = st.expander(
+                f"Saved snapshots ({len(saved_snaps)})",
+                icon=":material/history:",
+                on_change="rerun",
+            )
+            if hist_exp.open:
+                with hist_exp:
+                    snap_labels = {
+                        int(s["id"]): f"{s['name']} ({s['stock_count']} items) — {s['created_at']}"
+                        for s in saved_snaps
+                    }
+                    with st.container(horizontal=True, vertical_alignment="bottom"):
+                        chosen_id = st.selectbox(
+                            "Select saved snapshot",
+                            options=list(snap_labels.keys()),
+                            format_func=lambda sid: snap_labels[sid],
+                            key=f"{scan_key}_saved_snap_sel",
+                        )
+                        if st.button("Load", key=f"{scan_key}_load_snap_btn", icon=":material/history:"):
+                            loaded = storage.load_fundamental_scan_by_id(int(chosen_id))
+                            if loaded is not None:
+                                l_rows = [r for r in (loaded.get("rows") or []) if isinstance(r, dict)]
+                                state["results"] = l_rows
+                                if l_rows:
+                                    state["stocks"] = [
+                                        file_parser.StockInput(
+                                            symbol=str(r["symbol"]),
+                                            company_name=str(r.get("company_name") or r.get("underlying") or r["symbol"]),
+                                        )
+                                        for r in l_rows
+                                        if r.get("symbol")
+                                    ]
+                                state["source_filename"] = loaded.get("source_filename") or state.get("source_filename")
+                                state["status_label"] = f"Loaded snapshot '{loaded['name']}' ({loaded['created_at']})"
+                                st.rerun()
+                        if st.button("Delete", key=f"{scan_key}_del_snap_btn", icon=":material/delete:"):
+                            storage.delete_fundamental_scan(int(chosen_id))
+                            _invalidate_db_caches()
+                            st.toast("Snapshot deleted.", icon=":material/delete:")
+                            st.rerun()
 
     k1, k2, k3 = st.columns(3)
     k1.metric("Symbols Scanned", len(results), border=True, height="stretch")
@@ -647,8 +787,12 @@ def _render_generic_scanner(
     dates = [str(r.get("ref_date") or "") for r in ok_rows if r.get("ref_date")]
     k3.metric("Trading Date", max(dates) if dates else "—", border=True, height="stretch")
 
+    if pre_table_fn is not None and ok_rows:
+        pre_table_fn(ok_rows)
+
+    base_for_display = ok_rows if ok_rows else results
     if extra_filter_fn is not None:
-        display_rows = extra_filter_fn(results)
+        display_rows = extra_filter_fn(base_for_display)
     else:
         search_q = st.text_input(
             f"Search {title}",
@@ -660,15 +804,15 @@ def _render_generic_scanner(
         display_rows = (
             [
                 r
-                for r in results
+                for r in base_for_display
                 if clean_q in str(r.get("symbol", "")).lower()
                 or clean_q in str(r.get("company_name") or r.get("underlying") or "").lower()
             ]
             if clean_q
-            else results
+            else base_for_display
         )
 
-    if any(
+    if scan_key != "cool_cool" and any(
         any(k in r for k in ("zone", "gtt_output", "week52_low_date"))
         for r in display_rows
         if isinstance(r, dict)
@@ -716,32 +860,13 @@ def _render_generic_scanner(
                 st.session_state[sel_state_key] = picked
                 st.rerun()
 
-        with st.container(horizontal=True, vertical_alignment="center"):
-            ts = datetime.now().strftime("%Y%m%d_%H%M")
-            st.download_button(
-                "Export CSV",
-                data=df_show.to_csv(index=False).encode("utf-8"),
-                file_name=f"{scan_key}_{ts}.csv",
-                mime="text/csv",
-                icon=":material/download:",
-                key=f"{scan_key}_csv",
-            )
-            st.download_button(
-                "Export Excel",
-                data=_to_excel(df_show, scan_key),
-                file_name=f"{scan_key}_{ts}.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                icon=":material/table_view:",
-                key=f"{scan_key}_xlsx",
-            )
-
     if post_results_fn is not None:
-        post_results_fn(results)
+        post_results_fn(base_for_display)
 
     if err_rows:
-        with st.expander(f"{len(err_rows)} symbol(s) with errors"):
-            for er in err_rows:
-                st.warning(f"**{er.get('symbol')}**: {er.get('error')}")
+        missing_syms = ", ".join(str(er.get("symbol")) for er in err_rows[:12])
+        more_txt = f" (+{len(err_rows) - 12} more)" if len(err_rows) > 12 else ""
+        st.caption(f"Skipped {len(err_rows)} symbol(s) without NSE quote data: {missing_syms}{more_txt}")
 
 
 # ── Advanced Magic BOX Range (±2.75%) + Tension-Free Investment Plan ────────────────────────
@@ -1307,38 +1432,100 @@ def render_etf_shop_page(user: CurrentUser) -> None:
 
 
 def render_cool_cool_page(user: CurrentUser) -> None:
-    """GURU COOL COOL STRATEGY: 50/100/200 DMA Bull Phase + CAR Rating + Dedicated Holdings."""
-    st.markdown(
-        """
-        <div class="cool-concept-strip">
-            <div class="cool-concept-card">
-                <div class="cc-label">1 · Triple DMA Stack</div>
-                <div class="cc-title">50 / 100 / 200 DMA</div>
-                <div class="cc-desc">Price &gt; all 3 DMAs with 0.01% &lt; Δ200 DMA &lt; 10% identifies early <b>🟢 BULL PHASE</b> leaders.</div>
-            </div>
-            <div class="cool-concept-card">
-                <div class="cc-label">2 · CAR Algorithm</div>
-                <div class="cc-title">Cumulative Average Rule</div>
-                <div class="cc-desc">Cumulative closing average since 364-day High strictly rising for 10 sessions → <b>Buy/Average Out</b>.</div>
-            </div>
-            <div class="cool-concept-card">
-                <div class="cc-label">3 · GTT Execution</div>
-                <div class="cc-title">Prev Week High Breakout</div>
-                <div class="cc-desc">Compares CMP vs Previous Week High Price &amp; Date via live official NSE API / MCP data.</div>
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
+    """GURU COOL COOL STRATEGY: 50/100/200 DMA Bull Phase + CAR Rating + Separate Qualified Table + Holdings."""
+    concept_html = (
+        '<div class="cool-concept-strip">'
+        '<div class="cool-concept-card">'
+        '<div class="cc-label">1 · Triple DMA Stack</div>'
+        '<div class="cc-title">50 / 100 / 200 DMA</div>'
+        '<div class="cc-desc">Price &gt; all 3 DMAs with 0.01% &lt; Δ200 DMA &lt; 10% identifies early <b>🟢 BULL PHASE</b> leaders.</div>'
+        "</div>"
+        '<div class="cool-concept-card">'
+        '<div class="cc-label">2 · CAR Algorithm</div>'
+        '<div class="cc-title">Cumulative Average Rule</div>'
+        '<div class="cc-desc">Cumulative closing average since 364-day High strictly rising for 10 sessions → <b>Buy/Average Out</b>.</div>'
+        "</div>"
+        '<div class="cool-concept-card">'
+        '<div class="cc-label">3 · 52W &amp; GTT Execution</div>'
+        '<div class="cc-title">CAR Qualified + 52W Range</div>'
+        '<div class="cc-desc">Sorted by <b>Buy/Average Out</b> first &amp; <b>52W Low Date</b> descending via official NSE API / MCP data.</div>'
+        "</div>"
+        "</div>"
     )
+    st.markdown(concept_html, unsafe_allow_html=True)
 
     t1, t2 = st.tabs(
-        ["❄️ COOL COOL Strategy", "💼 COOL COOL Holdings"],
+        ["COOL COOL Strategy", "COOL COOL Holdings"],
         key="tabs_cool_cool_strategy",
         on_change="rerun",
     )
 
+    def _render_car_qualified_section(ok_rows: list[dict[str, Any]]) -> None:
+        qual = [r for r in ok_rows if r.get("car_rating") == "Buy/Average Out"]
+        with st.container(border=True):
+            render_section_emblem_header(
+                f'CAR Qualified Stocks — "Buy/Average Out" ({len(qual)})',
+                "Sorted with Buy/Average Out qualified picks and most recent 52W Low Date on top, paired with CAR Buy Start Date & 52W metrics.",
+                icon_file="icon_cool.jpg",
+            )
+            if not qual:
+                st.info('No stocks currently satisfy the 10-day rising "Buy/Average Out" CAR criterion.')
+                return
+
+            df_q = pd.DataFrame(qual)
+            c_ord = [c for c in _COOL_COOL_TABLE_COLS if c in df_q.columns]
+            c_ext = [c for c in df_q.columns if c not in c_ord and c != "error"]
+            df_q_show = df_q[c_ord + c_ext]
+
+            q_sel_key = "cool_cool_qual_sel_sym"
+            q_sel = st.session_state.get(q_sel_key)
+            if q_sel and q_sel not in df_q_show["symbol"].tolist():
+                q_sel = None
+            _render_links_bar(q_sel, "cool_cool_qual")
+
+            evt_q = st.dataframe(
+                style_scanner_dataframe(df_q_show),
+                column_config=_build_strategy_col_config(df_q_show),
+                width="stretch",
+                hide_index=True,
+                on_select="rerun",
+                selection_mode="single-row",
+                key="cool_cool_qual_df",
+                alt="Stocks qualified by Cumulative Average Rule Buy/Average Out sorted by 52W Low Date descending",
+            )
+            sel_q_rows = evt_q.selection.rows if evt_q and getattr(evt_q, "selection", None) else []
+            if sel_q_rows:
+                picked_q = str(df_q_show.iloc[sel_q_rows[0]]["symbol"])
+                if picked_q != st.session_state.get(q_sel_key):
+                    st.session_state[q_sel_key] = picked_q
+                    st.rerun()
+
+            ts_q = datetime.now().strftime("%Y%m%d_%H%M")
+            with st.container(horizontal=True, vertical_alignment="center"):
+                st.download_button(
+                    "Export Qualified CSV",
+                    data=df_q_show.to_csv(index=False).encode("utf-8"),
+                    file_name=f"cool_cool_car_qualified_{ts_q}.csv",
+                    mime="text/csv",
+                    icon=":material/download:",
+                    key="cool_cool_qual_csv",
+                )
+                st.download_button(
+                    "Export Qualified XLSX",
+                    data=_to_excel(df_q_show, "CAR_Buy_Out"),
+                    file_name=f"cool_cool_car_qualified_{ts_q}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    icon=":material/table_view:",
+                    key="cool_cool_qual_xlsx",
+                )
+
     def _cool_filter(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         render_cool_cool_highlights(rows, "cool_cool")
+        render_section_emblem_header(
+            "Complete GURU COOL COOL Screener Table",
+            "Sorted by CAR Buy/Average Out first, then 52-Week Low Date descending.",
+            icon_file="icon_strategy.jpg",
+        )
         c_search, c_filt = st.columns([1.2, 2.2])
         q = c_search.text_input(
             "Search COOL COOL",
@@ -1396,6 +1583,7 @@ def render_cool_cool_page(user: CurrentUser) -> None:
                 preset="nifty100",
                 preset_label="Load NIFTY100",
                 columns_order=_COOL_COOL_TABLE_COLS,
+                pre_table_fn=_render_car_qualified_section,
                 extra_filter_fn=_cool_filter,
             )
     with t2:

@@ -543,7 +543,7 @@ def _fetch_charting_ohlcv_one(
     end: date,
     days: int = 460,
 ) -> tuple[pd.DataFrame, Optional[str]]:
-    """Fetch corporate-action-adjusted daily OHLCV bars from NSE charting.nseindia.in."""
+    """Fetch corporate-action-adjusted daily OHLCV bars from NSE charting.nseindia.in with retries."""
     import base64
 
     sym = symbol.strip().upper()
@@ -552,120 +552,125 @@ def _fetch_charting_ohlcv_one(
         "Accept-Language": "en-US,en;q=0.9",
         "Referer": "https://charting.nseindia.in/",
     }
-    sess = cffi_requests.Session(impersonate="chrome")
-    try:
-        meta = sess.get(
-            "https://charting.nseindia.in/v1/exchanges/symbolsDynamic",
-            params={"symbol": sym, "segment": "EQ"},
-            headers=hdr,
-            timeout=10,
-        )
-        if meta.status_code != 200:
-            return pd.DataFrame(), None
-        items = (meta.json() or {}).get("data") or []
-        entry = None
-        eq_target = f"{sym}-EQ"
-        for it in items:
-            if str(it.get("symbol", "")).upper() == eq_target:
-                entry = it
-                break
-        if entry is None:
+    end_dt = datetime(end.year, end.month, end.day, 23, 59, 59, tzinfo=_IST)
+    from_ts = int((end_dt - timedelta(days=days)).timestamp())
+    to_ts = int(end_dt.timestamp())
+
+    for attempt in range(3):
+        if attempt > 0:
+            time.sleep(0.4 * attempt)
+        sess = cffi_requests.Session(impersonate="chrome")
+        try:
+            meta = sess.get(
+                "https://charting.nseindia.in/v1/exchanges/symbolsDynamic",
+                params={"symbol": sym, "segment": "EQ"},
+                headers=hdr,
+                timeout=12,
+            )
+            if meta.status_code != 200:
+                continue
+            items = (meta.json() or {}).get("data") or []
+            entry = None
+            eq_target = f"{sym}-EQ"
             for it in items:
-                if str(it.get("symbol", "")).upper().split("-", 1)[0] == sym:
+                if str(it.get("symbol", "")).upper() == eq_target:
                     entry = it
                     break
-        if entry is None:
-            return pd.DataFrame(), None
+            if entry is None:
+                for it in items:
+                    if str(it.get("symbol", "")).upper().split("-", 1)[0] == sym:
+                        entry = it
+                        break
+            if entry is None:
+                return pd.DataFrame(), None
 
-        scripcode = str(entry.get("scripcode") or "").strip()
-        chart_sym = str(entry.get("symbol") or eq_target).strip()
-        sym_type = str(entry.get("type") or "Equity").strip()
-        company_name = str(entry.get("description") or "").strip() or None
+            scripcode = str(entry.get("scripcode") or "").strip()
+            chart_sym = str(entry.get("symbol") or eq_target).strip()
+            sym_type = str(entry.get("type") or "Equity").strip()
+            company_name = str(entry.get("description") or "").strip() or None
 
-        end_dt = datetime(end.year, end.month, end.day, 23, 59, 59, tzinfo=_IST)
-        from_ts = int((end_dt - timedelta(days=days)).timestamp())
-        to_ts = int(end_dt.timestamp())
-        token = base64.b64encode(f"{scripcode}-{datetime.now(_IST).strftime('%d%m%Y')}".encode()).decode("ascii")
-
-        hist = sess.get(
-            "https://charting.nseindia.in/v1/charts/symbolHistoricalData",
-            params={
-                "token": token,
-                "fromDate": from_ts,
-                "toDate": to_ts,
-                "symbol": chart_sym,
-                "symbolType": sym_type,
-                "chartType": "D",
-                "timeInterval": 1,
-            },
-            headers=hdr,
-            timeout=15,
-        )
-        if hist.status_code != 200:
-            return pd.DataFrame(), company_name
-        raw = (hist.json() or {}).get("data")
-        recs = []
-        if isinstance(raw, dict) and "t" in raw:
-            ts_l = raw.get("t") or []
-            o_l = raw.get("o") or raw.get("c") or []
-            h_l = raw.get("h") or raw.get("c") or []
-            l_l = raw.get("l") or raw.get("c") or []
-            c_l = raw.get("c") or []
-            v_l = raw.get("v") or [0.0] * len(c_l)
-            for ts, o, h, lo, c, v in zip(ts_l, o_l, h_l, l_l, c_l, v_l):
-                if ts is not None and c is not None:
-                    d_str = datetime.fromtimestamp(float(ts), tz=_IST).date().isoformat()
-                    c_f = _f(c)
-                    if c_f:
-                        recs.append(
-                            {
-                                "Date": pd.Timestamp(d_str),
-                                "Open": _f(o) or c_f,
-                                "High": _f(h) or c_f,
-                                "Low": _f(lo) or c_f,
-                                "Close": c_f,
-                                "Volume": _f(v) or 0.0,
-                            }
-                        )
-        elif isinstance(raw, list):
-            for bar in raw:
-                if isinstance(bar, dict) and bar.get("time") is not None and bar.get("close") is not None:
-                    d_str = datetime.fromtimestamp(float(bar["time"]) / 1000.0, tz=_IST).date().isoformat()
-                    c_f = _f(bar.get("close"))
-                    if c_f:
-                        recs.append(
-                            {
-                                "Date": pd.Timestamp(d_str),
-                                "Open": _f(bar.get("open")) or c_f,
-                                "High": _f(bar.get("high")) or c_f,
-                                "Low": _f(bar.get("low")) or c_f,
-                                "Close": c_f,
-                                "Volume": _f(bar.get("volume")) or 0.0,
-                            }
-                        )
-        if not recs:
-            return pd.DataFrame(), company_name
-        df = pd.DataFrame(recs).drop_duplicates("Date", keep="last").set_index("Date").sort_index()
-        return df, company_name
-    except Exception:
-        return pd.DataFrame(), None
-    finally:
-        try:
-            sess.close()
+            token = base64.b64encode(f"{scripcode}-{datetime.now(_IST).strftime('%d%m%Y')}".encode()).decode("ascii")
+            hist = sess.get(
+                "https://charting.nseindia.in/v1/charts/symbolHistoricalData",
+                params={
+                    "token": token,
+                    "fromDate": from_ts,
+                    "toDate": to_ts,
+                    "symbol": chart_sym,
+                    "symbolType": sym_type,
+                    "chartType": "D",
+                    "timeInterval": 1,
+                },
+                headers=hdr,
+                timeout=16,
+            )
+            if hist.status_code != 200:
+                continue
+            raw = (hist.json() or {}).get("data")
+            recs = []
+            if isinstance(raw, dict) and "t" in raw:
+                ts_l = raw.get("t") or []
+                o_l = raw.get("o") or raw.get("c") or []
+                h_l = raw.get("h") or raw.get("c") or []
+                l_l = raw.get("l") or raw.get("c") or []
+                c_l = raw.get("c") or []
+                v_l = raw.get("v") or [0.0] * len(c_l)
+                for ts, o, h, lo, c, v in zip(ts_l, o_l, h_l, l_l, c_l, v_l):
+                    if ts is not None and c is not None:
+                        d_str = datetime.fromtimestamp(float(ts), tz=_IST).date().isoformat()
+                        c_f = _f(c)
+                        if c_f:
+                            recs.append(
+                                {
+                                    "Date": pd.Timestamp(d_str),
+                                    "Open": _f(o) or c_f,
+                                    "High": _f(h) or c_f,
+                                    "Low": _f(lo) or c_f,
+                                    "Close": c_f,
+                                    "Volume": _f(v) or 0.0,
+                                }
+                            )
+            elif isinstance(raw, list):
+                for bar in raw:
+                    if isinstance(bar, dict) and bar.get("time") is not None and bar.get("close") is not None:
+                        d_str = datetime.fromtimestamp(float(bar["time"]) / 1000.0, tz=_IST).date().isoformat()
+                        c_f = _f(bar.get("close"))
+                        if c_f:
+                            recs.append(
+                                {
+                                    "Date": pd.Timestamp(d_str),
+                                    "Open": _f(bar.get("open")) or c_f,
+                                    "High": _f(bar.get("high")) or c_f,
+                                    "Low": _f(bar.get("low")) or c_f,
+                                    "Close": c_f,
+                                    "Volume": _f(bar.get("volume")) or 0.0,
+                                }
+                            )
+            if not recs:
+                continue
+            df = pd.DataFrame(recs).drop_duplicates("Date", keep="last").set_index("Date").sort_index()
+            return repair_unadjusted(df)[0], company_name
         except Exception:
-            pass
+            continue
+        finally:
+            try:
+                sess.close()
+            except Exception:
+                pass
+    return pd.DataFrame(), None
 
 
 def fetch_multi_ohlcv(
     symbols: Iterable[str],
     end: Optional[date] = None,
     days: int = 460,
-    max_workers: int = 12,
+    max_workers: int = 8,
 ) -> Dict[str, dict]:
     """Fetch official NSE OHLCV history + quote + company names for any strategy lookback.
 
-    Uses official NSE MCP first for <=500 calendar days, and NSE Charting API + MCP quotes
-    in parallel for multi-year lookbacks or MCP fallback. Never uses Yahoo Finance.
+    Uses official NSE MCP first in clean 50-symbol chunks for <=750 calendar days, then retries
+    any missing or short-history symbols against NSE Charting API + MCP quotes so all symbols
+    resolve reliably without timeouts. Never uses Yahoo Finance.
     """
     syms = list(dict.fromkeys(str(s).strip().upper() for s in symbols if str(s).strip()))
     if not syms:
@@ -674,31 +679,37 @@ def fetch_multi_ohlcv(
     out: Dict[str, dict] = {}
     quotes_cache: Dict[str, dict] = {}
 
-    if days <= 500:
-        bundle = fetch_technical_bundle(syms, end=end, days=days)
-        for sym, item in bundle.items():
-            out[sym] = {
-                "df": item["df"],
-                "quote": item.get("quote"),
-                "actions": item.get("actions") or [],
-                "week52": item.get("week52"),
-                "company_name": None,
-                "source": "NSE MCP",
-            }
-        missing = [s for s in syms if s not in out]
+    if days <= 750:
+        for i in range(0, len(syms), _BULK_CHUNK):
+            chunk = syms[i : i + _BULK_CHUNK]
+            bundle = fetch_technical_bundle(chunk, end=end, days=days)
+            for sym, item in bundle.items():
+                out[sym] = {
+                    "df": item["df"],
+                    "quote": item.get("quote"),
+                    "actions": item.get("actions") or [],
+                    "week52": item.get("week52"),
+                    "company_name": None,
+                    "source": "NSE MCP",
+                }
+        # Fallback if a symbol is missing OR has fewer than 200 bars on a multi-quarter lookback
+        min_bars_expected = 200 if days >= 450 else 0
+        fallback_syms = [
+            s for s in syms if s not in out or (min_bars_expected and len(out[s]["df"]) < min_bars_expected)
+        ]
     else:
-        missing = syms
+        fallback_syms = syms
 
-    if missing:
+    if fallback_syms:
         with concurrent.futures.ThreadPoolExecutor(
-            max_workers=min(max_workers + 1, len(missing) + 1)
+            max_workers=min(max_workers + 1, len(fallback_syms) + 1)
         ) as ex:
             fut_quotes = (
-                ex.submit(fetch_last_session_quotes, syms)
-                if days > 500
+                ex.submit(fetch_last_session_quotes, fallback_syms)
+                if days > 750
                 else None
             )
-            fut_map = {ex.submit(_fetch_charting_ohlcv_one, sym, end, days): sym for sym in missing}
+            fut_map = {ex.submit(_fetch_charting_ohlcv_one, sym, end, days): sym for sym in fallback_syms}
             if fut_quotes is not None:
                 try:
                     quotes_cache = fut_quotes.result() or {}
@@ -710,14 +721,33 @@ def fetch_multi_ohlcv(
                     df, cname = fut.result()
                 except Exception:
                     df, cname = pd.DataFrame(), None
-                if not df.empty:
-                    q = quotes_cache.get(sym)
+                existing = out.get(sym)
+                if not df.empty and (existing is None or len(df) > len(existing["df"])):
+                    q = (existing.get("quote") if existing else None) or quotes_cache.get(sym)
                     out[sym] = {
                         "df": df,
                         "quote": q,
-                        "actions": [],
-                        "week52": None,
+                        "actions": existing.get("actions", []) if existing else [],
+                        "week52": existing.get("week52") if existing else None,
                         "company_name": cname,
                         "source": "NSE Charting + MCP" if q else "NSE Charting",
                     }
+                elif existing is not None and cname and not existing.get("company_name"):
+                    existing["company_name"] = cname
+
+    still_missing = [s for s in syms if s not in out]
+    if still_missing:
+        # Final sequential/low-concurrency pass via Charting for any stubborn symbols
+        for sym in still_missing:
+            df, cname = _fetch_charting_ohlcv_one(sym, end, days)
+            if not df.empty:
+                q = quotes_cache.get(sym)
+                out[sym] = {
+                    "df": df,
+                    "quote": q,
+                    "actions": [],
+                    "week52": None,
+                    "company_name": cname,
+                    "source": "NSE Charting + MCP" if q else "NSE Charting",
+                }
     return out
