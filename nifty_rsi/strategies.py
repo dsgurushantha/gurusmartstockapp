@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import io
+import os
 import time
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -679,9 +681,9 @@ def render_screener_tab(strategy: StrategyConfig, user: CurrentUser) -> None:
             styled_display,
             column_config={
                 "symbol": st.column_config.TextColumn("symbol", pinned=True),
-                "company name": st.column_config.TextColumn("company name"),
+                "company name": st.column_config.TextColumn("company name", pinned=True),
                 "current price": st.column_config.NumberColumn(
-                    "current price", format="₹%.2f"
+                    "current price", format="₹%.2f", pinned=True
                 ),
                 "RSI": st.column_config.NumberColumn("RSI", format="%.2f"),
                 "EMA10": st.column_config.NumberColumn("EMA10", format="%.2f"),
@@ -967,15 +969,456 @@ def _build_symbol_lookup(
     return lookup
 
 
+MIN_SELL_PROFIT = 1000.0
+SIGNAL_THRESHOLD_PCT = 3.14
+
+
+def sell_gate(pnl: float | None) -> tuple[bool, str]:
+    """Return (enabled, tooltip) gating quick Sell until Virtual P&L >= ₹1,000."""
+    if pnl is None:
+        return False, f"Sell unlocks at ₹{MIN_SELL_PROFIT:,.0f} profit — refresh prices first."
+    if pnl >= MIN_SELL_PROFIT:
+        return True, "Sell to book profit"
+    return (
+        False,
+        f"Sell unlocks at ₹{MIN_SELL_PROFIT:,.0f} profit (current Virtual P&L: ₹{pnl:+,.2f}).",
+    )
+
+
+def compute_qty_to_sell(
+    virtual_pnl: float | None, live_price: float | None, net_qty: float
+) -> int:
+    """Compute integer shares to sell to harvest profit while preserving base investment."""
+    if (
+        virtual_pnl is None
+        or live_price is None
+        or live_price <= 0
+        or net_qty <= 0
+        or virtual_pnl <= 0
+    ):
+        return 0
+    return int(virtual_pnl / live_price)
+
+
+def compute_portfolio_snapshot(
+    buys: list[dict[str, object]],
+    sells: list[dict[str, object]],
+    live_prices: dict[str, float],
+) -> dict[str, object]:
+    """Aggregate locked Base Investment, Net Qty, Virtual P&L, and Gross Booked Profit.
+
+    Base Investment stays locked at original gross BUY cost even after partial SELLs.
+    """
+    sym_buys: dict[str, list[dict[str, object]]] = defaultdict(list)
+    sym_sells: dict[str, list[dict[str, object]]] = defaultdict(list)
+    for b in buys:
+        sym_buys[str(b["symbol"]).upper()].append(b)
+    for s in sells:
+        sym_sells[str(s["symbol"]).upper()].append(s)
+
+    per_symbol: dict[str, dict[str, object]] = {}
+    base_investment = 0.0
+    total_buy_qty = 0.0
+    total_sold_qty = 0.0
+    cur_val_open = 0.0
+    priced_open_symbols = 0
+    open_lot_count = 0
+    any_qty_to_sell = False
+
+    for sym, lots in sym_buys.items():
+        lots_sorted = sorted(lots, key=lambda x: (str(x.get("buy_date") or ""), int(x["id"])))
+        buy_cost = sum(float(x["buy_price"]) * float(x["buy_qty"]) for x in lots_sorted)
+        buy_qty_sym = sum(float(x["buy_qty"]) for x in lots_sorted)
+        sells_sym = sym_sells.get(sym, [])
+        sold_qty_sym = sum(float(x["sell_qty"]) for x in sells_sym)
+        net_qty_sym = max(0.0, buy_qty_sym - sold_qty_sym)
+        avg_buy_price = (buy_cost / buy_qty_sym) if buy_qty_sym > 0 else 0.0
+        booked_proceeds_sym = sum(
+            float(x["sell_price"]) * float(x["sell_qty"]) for x in sells_sym
+        )
+        realized_gain_sym = sum(
+            (float(x["sell_price"]) - float(x.get("buy_price") or 0.0)) * float(x["sell_qty"])
+            for x in sells_sym
+        )
+        live = live_prices.get(sym)
+        cur_val_sym = (live * net_qty_sym) if (live is not None and live > 0 and net_qty_sym > 1e-9) else None
+        pnl_sym = (cur_val_sym - buy_cost) if cur_val_sym is not None else None
+        pnl_pct_sym = (pnl_sym / buy_cost * 100.0) if (pnl_sym is not None and buy_cost > 0) else None
+        qty_sell = compute_qty_to_sell(pnl_sym, live, net_qty_sym)
+
+        open_lots_sym = [x for x in lots_sorted if float(x["remaining_qty"]) > 1e-9]
+        if net_qty_sym > 1e-9:
+            open_lot_count += max(1, len(open_lots_sym))
+        if cur_val_sym is not None:
+            cur_val_open += cur_val_sym
+            priced_open_symbols += 1
+        if qty_sell > 0:
+            any_qty_to_sell = True
+
+        base_investment += buy_cost
+        total_buy_qty += buy_qty_sym
+        total_sold_qty += sold_qty_sym
+
+        earliest_date = next((str(x.get("buy_date") or "") for x in lots_sorted if x.get("buy_date")), "")
+        company = next((str(x.get("company_name") or "") for x in lots_sorted if x.get("company_name")), sym)
+        fifo_id = int(open_lots_sym[0]["id"]) if open_lots_sym else int(lots_sorted[0]["id"])
+
+        per_symbol[sym] = {
+            "symbol": sym,
+            "company_name": company or sym,
+            "lots": lots_sorted,
+            "lot_count": len(lots_sorted),
+            "fifo_buy_id": fifo_id,
+            "earliest_date": earliest_date,
+            "buy_cost": buy_cost,
+            "buy_qty": buy_qty_sym,
+            "sold_qty": sold_qty_sym,
+            "net_qty": net_qty_sym,
+            "avg_buy_price": avg_buy_price,
+            "live_price": live,
+            "current_value": cur_val_sym,
+            "virtual_pnl": pnl_sym,
+            "virtual_pnl_pct": pnl_pct_sym,
+            "qty_to_sell": qty_sell,
+            "booked_proceeds": booked_proceeds_sym,
+            "realized_gain": realized_gain_sym,
+        }
+
+    net_qty_total = max(0.0, total_buy_qty - total_sold_qty)
+    booked_profit = sum(float(s["sell_price"]) * float(s["sell_qty"]) for s in sells)
+    realized_gain = sum(
+        (float(s["sell_price"]) - float(s.get("buy_price") or 0.0)) * float(s["sell_qty"])
+        for s in sells
+    )
+    has_prices = priced_open_symbols > 0
+    virtual_pnl = (cur_val_open - base_investment) if has_prices else 0.0
+    virtual_pnl_pct = (
+        (virtual_pnl / base_investment * 100.0)
+        if (has_prices and base_investment > 0)
+        else 0.0
+    )
+
+    return {
+        "per_symbol": per_symbol,
+        "buy_count": len(buys),
+        "sell_count": len(sells),
+        "open_lot_count": open_lot_count,
+        "open_symbol_count": sum(1 for v in per_symbol.values() if float(v["net_qty"]) > 1e-9),
+        "total_buy_qty": total_buy_qty,
+        "sold_qty": total_sold_qty,
+        "net_qty": net_qty_total,
+        "base_investment": base_investment,
+        "current_value": cur_val_open,
+        "has_prices": has_prices,
+        "priced_open_symbols": priced_open_symbols,
+        "virtual_pnl": virtual_pnl,
+        "virtual_pnl_pct": virtual_pnl_pct,
+        "booked_profit": booked_profit,
+        "realized_gain": realized_gain,
+        "any_qty_to_sell": any_qty_to_sell,
+    }
+
+
+def _portfolio_banner_html(strategy_title: str, snap: dict[str, object]) -> str:
+    has_prices = bool(snap["has_prices"])
+    virt_pnl = float(snap["virtual_pnl"])
+    virt_pct = float(snap["virtual_pnl_pct"])
+    base_inv = float(snap["base_investment"])
+    cur_val = float(snap["current_value"])
+    open_sym_cnt = int(snap["open_symbol_count"])
+    priced_cnt = int(snap["priced_open_symbols"])
+
+    if has_prices:
+        pos = virt_pnl >= 0
+        brd = "#16a34a" if pos else "#dc2626"
+        bg = "rgba(22, 163, 74, 0.12)" if pos else "rgba(220, 38, 38, 0.12)"
+        txt = "#15803d" if pos else "#dc2626"
+        pnl_str = f"₹{virt_pnl:+,.2f} &nbsp; ({virt_pct:+.2f}%)"
+        price_note = f"{priced_cnt} of {open_sym_cnt} open symbol(s) priced"
+        cur_str = f"₹{cur_val:,.2f}"
+    else:
+        brd = "#64748b"
+        bg = "rgba(100, 116, 139, 0.10)"
+        txt = "#64748b"
+        pnl_str = "—"
+        price_note = "Click Refresh Now to load live NSE prices"
+        cur_str = "—"
+
+    return (
+        f'<div style="background:{bg};border:2px solid {brd};border-radius:12px;'
+        f'padding:0.95rem 1.35rem;margin-bottom:0.9rem;'
+        f'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;">'
+        f'<div>'
+        f'<div style="font-size:0.78rem;font-weight:800;color:{brd};text-transform:uppercase;letter-spacing:0.06em;">'
+        f'💼 {strategy_title} PORTFOLIO</div>'
+        f'<div style="font-size:0.76rem;opacity:0.78;margin-top:3px;">'
+        f'{open_sym_cnt} open symbol(s) · {snap["buy_count"]} BUY rows · {snap["sell_count"]} SELL txns</div>'
+        f'</div>'
+        f'<div style="text-align:center;">'
+        f'<div style="font-size:0.75rem;opacity:0.72;">Base Investment (Locked)</div>'
+        f'<div style="font-size:1.12rem;font-weight:800;">₹{base_inv:,.2f}</div>'
+        f'</div>'
+        f'<div style="text-align:center;">'
+        f'<div style="font-size:0.75rem;opacity:0.72;">Current Value</div>'
+        f'<div style="font-size:1.12rem;font-weight:800;">{cur_str}</div>'
+        f'</div>'
+        f'<div style="text-align:right;">'
+        f'<div style="font-size:0.75rem;opacity:0.72;">Virtual P&amp;L · {price_note}</div>'
+        f'<div style="font-size:1.45rem;font-weight:900;color:{txt};">{pnl_str}</div>'
+        f'</div></div>'
+    )
+
+
+def _portfolio_kpi_strip_html(snap: dict[str, object]) -> str:
+    has_prices = bool(snap["has_prices"])
+    virt_pnl = float(snap["virtual_pnl"])
+    virt_pct = float(snap["virtual_pnl_pct"])
+    base_inv = float(snap["base_investment"])
+    booked = float(snap["booked_profit"])
+    net_qty = float(snap["net_qty"])
+    sold_qty = float(snap["sold_qty"])
+
+    vpnl_c = "#16a34a" if virt_pnl >= 0 else "#dc2626"
+    vpnl_str = f"₹{virt_pnl:+,.2f}" if has_prices else "—"
+    vpnl_sub = f"{virt_pct:+.2f}%" if has_prices else "Awaiting price"
+    bkd_str = f"₹{booked:+,.2f}" if int(snap["sell_count"]) > 0 else "₹0.00"
+
+    def _std_card(label: str, val: str, vc: str = "inherit", sub: str = "") -> str:
+        sub_h = f'<div style="font-size:0.68rem;opacity:0.72;margin-top:3px;">{sub}</div>' if sub else ""
+        return (
+            '<div style="background:var(--secondary-background-color,rgba(148,163,184,0.10));'
+            'border:1px solid rgba(148,163,184,0.28);border-radius:12px;'
+            'padding:0.8rem 0.9rem;text-align:center;flex:1;min-width:110px;">'
+            f'<div style="font-size:0.65rem;font-weight:700;text-transform:uppercase;'
+            f'letter-spacing:0.06em;opacity:0.72;margin-bottom:4px;">{label}</div>'
+            f'<div style="font-size:1.35rem;font-weight:800;color:{vc};line-height:1.15;">{val}</div>'
+            f'{sub_h}</div>'
+        )
+
+    base_card = (
+        '<div style="background:linear-gradient(135deg,#FFD700,#FACC15);'
+        'border-radius:12px;padding:0.8rem 1rem;text-align:center;flex:1.4;min-width:150px;'
+        'box-shadow:0 4px 18px rgba(234,179,8,0.35);">'
+        '<div style="font-size:0.65rem;font-weight:800;text-transform:uppercase;'
+        'letter-spacing:0.06em;color:rgba(0,0,0,0.65);margin-bottom:4px;">💼 Base Investment</div>'
+        f'<div style="font-size:1.38rem;font-weight:900;color:#111827;line-height:1.15;">₹{base_inv:,.0f}</div>'
+        '<div style="font-size:0.65rem;color:rgba(0,0,0,0.62);margin-top:3px;">Stays locked after profit booking</div>'
+        '</div>'
+    )
+    booked_card = (
+        '<div style="background:linear-gradient(135deg,#1d4ed8,#3b82f6);'
+        'border-radius:12px;padding:0.8rem 1rem;text-align:center;flex:1.4;min-width:150px;'
+        'box-shadow:0 4px 18px rgba(29,78,216,0.30);">'
+        '<div style="font-size:0.65rem;font-weight:800;text-transform:uppercase;'
+        'letter-spacing:0.06em;color:rgba(255,255,255,0.82);margin-bottom:4px;">💰 Booked Profit</div>'
+        f'<div style="font-size:1.38rem;font-weight:900;color:#ffffff;line-height:1.15;">{bkd_str}</div>'
+        '<div style="font-size:0.65rem;color:rgba(255,255,255,0.78);margin-top:3px;">Gross proceeds realized</div>'
+        '</div>'
+    )
+    alert_card = ""
+    if bool(snap["any_qty_to_sell"]):
+        alert_card = (
+            '<div style="background:linear-gradient(135deg,#ea580c,#f97316);'
+            'border-radius:12px;padding:0.8rem 1rem;text-align:center;flex:1.5;min-width:160px;'
+            'box-shadow:0 4px 18px rgba(234,88,12,0.35);">'
+            '<div style="font-size:0.65rem;font-weight:800;text-transform:uppercase;'
+            'letter-spacing:0.06em;color:rgba(255,255,255,0.85);margin-bottom:4px;">🚀 Profit Alert</div>'
+            f'<div style="font-size:1.38rem;font-weight:900;color:#ffffff;line-height:1.15;">₹{virt_pnl:+,.0f}</div>'
+            '<div style="font-size:0.65rem;color:rgba(255,255,255,0.86);margin-top:3px;">Consider booking shares</div>'
+            '</div>'
+        )
+
+    return (
+        '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:stretch;margin-bottom:0.9rem;">'
+        + _std_card("BUY Rows", str(snap["buy_count"]))
+        + _std_card("SELL Txns", str(snap["sell_count"]))
+        + _std_card("Net Qty", f"{net_qty:,.4g} Units", sub=f"Sold Qty: {sold_qty:,.4g} Units")
+        + base_card
+        + _std_card("Virtual P&amp;L", vpnl_str, vc=vpnl_c, sub=vpnl_sub)
+        + booked_card
+        + alert_card
+        + "</div>"
+    )
+
+
+def _sell_summary_card_html(sells: list[dict[str, object]], total_booked: float) -> str:
+    """Per-symbol SELL proceeds summary with expandable cost-vs-proceeds ledger."""
+    if not sells:
+        return ""
+    groups: dict[str, dict[str, object]] = defaultdict(
+        lambda: {"entries": [], "company": "", "proceeds": 0.0, "invest": 0.0}
+    )
+    for s in sells:
+        sym = str(s["symbol"]).upper()
+        sp = float(s.get("sell_price") or 0.0)
+        sq = float(s.get("sell_qty") or 0.0)
+        bp = float(s.get("buy_price") or 0.0)
+        g = groups[sym]
+        g["entries"].append(s)  # type: ignore[attr-defined]
+        g["company"] = g["company"] or str(s.get("company_name") or sym)
+        g["proceeds"] = float(g["proceeds"]) + sp * sq
+        g["invest"] = float(g["invest"]) + bp * sq
+
+    pos = total_booked >= 0
+    brd = "#16a34a" if pos else "#dc2626"
+    bg = "rgba(22, 163, 74, 0.12)" if pos else "rgba(220, 38, 38, 0.12)"
+    txt = "#15803d" if pos else "#dc2626"
+    icon = "✅" if pos else "❌"
+
+    sym_lines = []
+    for sym, g in groups.items():
+        entries = g["entries"]  # type: ignore[assignment]
+        proceeds = float(g["proceeds"])
+        invest = float(g["invest"])
+        gain_pct = ((proceeds - invest) / invest * 100.0) if invest > 0 else 0.0
+        txn_detail = " · ".join(
+            f"₹{float(h['sell_price']):,.2f}×{float(h['sell_qty']):,.4g}=₹{float(h['sell_price'])*float(h['sell_qty']):,.2f} "
+            f"(Gain ₹{(float(h['sell_price'])-float(h.get('buy_price') or 0))*float(h['sell_qty']):+,.2f})"
+            for h in entries
+        )
+        sym_lines.append(
+            f'<div style="margin-bottom:4px;">'
+            f'<span style="font-weight:700;color:{brd};">{sym}</span> '
+            f'<span style="opacity:0.75;font-size:0.78rem;">{g["company"]}</span> · '
+            f'<span style="color:{txt};font-weight:700;">₹{proceeds:+,.2f} ({gain_pct:+.1f}%)</span> · '
+            f'<span style="font-size:0.76rem;opacity:0.78;">{txn_detail}</span></div>'
+        )
+
+    total_cost = sum(float(g["invest"]) for g in groups.values())
+    pct_total = ((total_booked - total_cost) / total_cost * 100.0) if total_cost > 0 else 0.0
+
+    detail_rows = []
+    for s in sells:
+        bp = float(s.get("buy_price") or 0.0)
+        sp = float(s.get("sell_price") or 0.0)
+        sq = float(s.get("sell_qty") or 0.0)
+        ppu = sp - bp
+        gain_amt = ppu * sq
+        gain_pct_r = (ppu / bp * 100.0) if bp > 0 else 0.0
+        g_clr = "#16a34a" if gain_amt >= 0 else "#dc2626"
+        td = f'style="padding:5px 8px;font-size:0.76rem;border-bottom:1px solid {brd}25;white-space:nowrap;"'
+        detail_rows.append(
+            f"<tr><td {td}><b>{s['symbol']}</b></td>"
+            f"<td {td}>{s.get('sell_date', '—')}</td>"
+            f"<td {td}>₹{bp:,.2f}</td><td {td}>₹{sp:,.2f}</td>"
+            f"<td {td}><span style='color:{g_clr};font-weight:600;'>₹{ppu:+,.2f}</span></td>"
+            f"<td {td}>{sq:,.4g}</td>"
+            f"<td {td}><b>₹{sp*sq:,.2f}</b></td>"
+            f"<td {td}><span style='color:{g_clr};'>₹{gain_amt:+,.2f}</span></td>"
+            f"<td {td}><span style='color:{g_clr};'>{gain_pct_r:+.2f}%</span></td></tr>"
+        )
+
+    th = f'style="padding:5px 8px;text-align:left;font-size:0.72rem;font-weight:700;opacity:0.78;border-bottom:1px solid {brd}40;white-space:nowrap;"'
+    return (
+        f'<div style="background:{bg};border:1.5px solid {brd};border-radius:12px;padding:1rem 1.2rem;margin-bottom:0.6rem;">'
+        f'<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;">'
+        f'<div><div style="font-size:0.76rem;font-weight:800;color:{brd};text-transform:uppercase;">{icon} Total Booked Proceeds</div>'
+        f'<div style="font-size:0.8rem;opacity:0.78;">{len(sells)} SELL txn(s) · {len(groups)} symbol(s)</div></div>'
+        f'<div style="text-align:right;"><div style="font-size:1.5rem;font-weight:900;color:{txt};">₹{total_booked:+,.2f}</div>'
+        f'<div style="font-size:0.76rem;opacity:0.78;">{pct_total:+.2f}% on sold cost (net gain ₹{total_booked - total_cost:+,.2f})</div></div></div>'
+        f'<div style="margin-top:0.7rem;padding-top:0.6rem;border-top:1px solid {brd}40;font-size:0.78rem;line-height:1.6;">'
+        + "".join(sym_lines)
+        + f'<details style="margin-top:0.65rem;padding-top:0.5rem;border-top:1px solid {brd}35;">'
+        f'<summary style="cursor:pointer;font-size:0.78rem;font-weight:700;">📋 View {len(sells)} transaction detail(s)</summary>'
+        f'<div style="margin-top:0.5rem;overflow-x:auto;"><table style="width:100%;border-collapse:collapse;min-width:520px;">'
+        f'<thead><tr><th {th}>Symbol</th><th {th}>Sell Date</th><th {th}>Buy Price</th><th {th}>Sell Price</th>'
+        f'<th {th}>Gain/Unit</th><th {th}>Qty</th><th {th}>Booked (₹)</th><th {th}>Net Gain (₹)</th><th {th}>Gain %</th></tr></thead>'
+        f'<tbody>{"".join(detail_rows)}</tbody></table></div></details></div></div>'
+    )
+
+
+def _signal_holding_card_html(stat: dict[str, object]) -> str:
+    sym = str(stat["symbol"])
+    name = str(stat["company_name"] or sym)
+    pnl = stat["virtual_pnl"]
+    pct = stat["virtual_pnl_pct"]
+    live = stat["live_price"]
+    net_qty = float(stat["net_qty"])
+    avg_bp = float(stat["avg_buy_price"])
+    base_cost = float(stat["buy_cost"])
+    lots_cnt = int(stat["lot_count"])
+    earliest = str(stat.get("earliest_date") or "")
+
+    above = pct is not None and float(pct) > SIGNAL_THRESHOLD_PCT
+    neg = pnl is not None and float(pnl) < 0
+    if above:
+        brd, bg, txt, sig = "#dc2626", "rgba(220,38,38,0.12)", "#dc2626", "🔴 Book Profit"
+    elif neg:
+        brd, bg, txt, sig = "#dc2626", "rgba(220,38,38,0.12)", "#dc2626", "🟢 Averaging Zone"
+    elif pnl is not None:
+        brd, bg, txt, sig = "#16a34a", "rgba(22,163,74,0.12)", "#15803d", "🟢 Averaging Zone"
+    else:
+        brd, bg, txt, sig = "#64748b", "rgba(100,116,139,0.10)", "#64748b", "⏳ Awaiting Price"
+
+    pnl_str = f"₹{float(pnl):+,.2f} ({float(pct):+.2f}%)" if (pnl is not None and pct is not None) else "Live price needed"
+    price_str = f"₹{float(live):,.2f}" if live else "—"
+    return (
+        f'<div style="background:{bg};border:1.5px solid {brd};border-radius:10px;padding:0.85rem 1rem;margin-bottom:0.6rem;">'
+        f'<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.5rem;">'
+        f'<div><div style="font-size:1.15rem;font-weight:800;color:{brd};">{sym} '
+        f'<span style="font-size:0.65rem;padding:1px 6px;border-radius:4px;border:1px solid {brd};">{lots_cnt} lot(s)</span></div>'
+        f'<div style="font-size:0.8rem;opacity:0.78;">{name}</div>'
+        f'<div style="font-size:0.75rem;opacity:0.75;margin-top:2px;">Avg ₹{avg_bp:,.2f} · Net {net_qty:,.4g} · Base ₹{base_cost:,.2f} · Since {earliest or "—"}</div></div>'
+        f'<div style="text-align:right;"><div style="font-size:1rem;font-weight:800;color:{txt};">{pnl_str}</div>'
+        f'<div style="font-size:0.78rem;opacity:0.8;">{sig} · Open @ {price_str}</div></div></div>'
+        f'<div style="display:flex;gap:0.5rem;margin-top:0.6rem;padding-top:0.5rem;border-top:1px solid {brd}40;">'
+        f'<a href="https://www.tradingview.com/chart/?symbol=NSE:{quote(sym)}" target="_blank" '
+        f'style="font-size:0.76rem;font-weight:700;color:{brd};border:1px solid {brd};border-radius:6px;padding:0.2rem 0.65rem;text-decoration:none;">📈 TradingView</a>'
+        f'<a href="https://www.nseindia.in/get-quotes/equity?symbol={quote(sym)}" target="_blank" '
+        f'style="font-size:0.76rem;font-weight:700;color:{brd};border:1px solid {brd};border-radius:6px;padding:0.2rem 0.65rem;text-decoration:none;">🏛️ NSE</a>'
+        f'</div></div>'
+    )
+
+
+def _auto_fetch_holdings_prices(open_syms: list[str], strat_price_info: dict[str, object]) -> None:
+    """Fetch live NSE prices for open BUY symbols when missing or stale (>15 min)."""
+    if not open_syms or os.environ.get("PYTEST_CURRENT_TEST"):
+        return
+    live_prices: dict[str, float] = strat_price_info["prices"]  # type: ignore[assignment]
+    fetched_at = strat_price_info.get("fetched_at")
+    missing = [s for s in open_syms if s not in live_prices]
+    stale = fetched_at is None or (time.time() - float(fetched_at)) > 900.0
+    if not (missing or stale):
+        return
+    with st.spinner("Fetching live NSE prices for open positions..."):
+        _refresh_holdings_prices_now(open_syms, strat_price_info)
+
+
+def _refresh_holdings_prices_now(open_syms: list[str], strat_price_info: dict[str, object]) -> None:
+    live_prices: dict[str, float] = strat_price_info["prices"]  # type: ignore[assignment]
+    client = nse_client.NSEClient()
+    fetched = client.fetch_batch(
+        [file_parser.StockInput(symbol=s) for s in open_syms],
+        rsi_period=RSI_PERIOD,
+        max_workers=8,
+    )
+    for res in fetched:
+        if res.current_price is not None:
+            live_prices[res.symbol] = float(res.current_price)
+    still_missing = [s for s in open_syms if s not in live_prices]
+    if still_missing:
+        try:
+            from nifty_rsi import nse_mcp_client
+
+            extra = nse_mcp_client.fetch_official_52w_reit(still_missing, workers=4, pauses=(0,))
+            for sym, q in extra.items():
+                if q.get("current_price") is not None:
+                    live_prices[sym] = float(q["current_price"])
+        except Exception:
+            pass
+    strat_price_info["fetched_at"] = time.time()
+    strat_price_info["last_trading_date"] = extract_last_trading_date(fetched)
+
+
 def render_holdings_tab(
     strategy: StrategyConfig,
     user: CurrentUser,
     after_open_positions_fn: Callable[[list[dict[str, object]]], None] | None = None,
 ) -> None:
-    """Render the persistent Holdings portfolio tracker (BUY entries + SELL txns)."""
+    """Render the persistent Holdings portfolio tracker (locked Base Investment & profit booking)."""
     k = strategy.key
     st.caption(
-        f"Track your {strategy.title} positions — add BUY entries and record SELL transactions based on the screener recommendations."
+        f"Track your {strategy.title} positions — Base Investment stays locked at gross BUY cost while you harvest profits."
     )
 
     scope = _db_cache_scope()
@@ -990,141 +1433,57 @@ def render_holdings_tab(
         f"{user.user_id}::{k}", {"prices": {}, "fetched_at": None, "last_trading_date": None}
     )
     live_prices: dict[str, float] = strat_price_info["prices"]  # type: ignore[assignment]
-
     for sym, (_, price) in lookup.items():
         if sym not in live_prices and price is not None:
             live_prices[sym] = float(price)
 
     open_buys = [b for b in buys if float(b["remaining_qty"]) > 1e-9]
-    sold_qty = sum(float(b["sold_qty"]) for b in buys)
-    net_qty = sum(float(b["remaining_qty"]) for b in buys)
-    base_investment = sum(
-        float(b["buy_price"]) * float(b["remaining_qty"]) for b in open_buys
-    )
+    open_syms = sorted({str(b["symbol"]).upper() for b in open_buys})
+    _auto_fetch_holdings_prices(open_syms, strat_price_info)
 
-    current_value = 0.0
-    priced_positions = 0
-    for b in open_buys:
-        sym = str(b["symbol"])
-        rem_qty = float(b["remaining_qty"])
-        buy_px = float(b["buy_price"])
-        cur_px = live_prices.get(sym)
-        if cur_px is not None:
-            current_value += cur_px * rem_qty
-            priced_positions += 1
-        else:
-            current_value += buy_px * rem_qty
+    snap = compute_portfolio_snapshot(buys, sells, live_prices)
+    per_symbol: dict[str, dict[str, object]] = snap["per_symbol"]  # type: ignore[assignment]
 
-    virtual_pnl = current_value - base_investment
-    virtual_pnl_pct = (
-        (virtual_pnl / base_investment * 100.0) if base_investment > 0 else 0.0
-    )
-    booked_profit = sum(float(s["booked_profit"]) for s in sells)
+    if buys or sells:
+        st.markdown(_portfolio_banner_html(strategy.title, snap), unsafe_allow_html=True)
+        st.markdown(_portfolio_kpi_strip_html(snap), unsafe_allow_html=True)
 
-    # Top Portfolio Summary Card
-    with st.container(border=True):
-        p_col1, p_col2, p_col3, p_col4 = st.columns([2, 1, 1, 1.3])
-        with p_col1:
-            st.markdown(f":material/work: **{strategy.title} PORTFOLIO**")
-            st.caption(
-                f"{len(open_buys)} open · {len(buys)} BUY rows · {len(sells)} SELL txns"
+        with st.container(horizontal=True, vertical_alignment="center"):
+            refresh_clicked = st.button(
+                "Refresh Now",
+                icon=":material/refresh:",
+                key=f"refresh_holdings_btn_{k}",
+                disabled=len(open_syms) == 0,
             )
-        p_col2.metric("Base Investment", f"₹{base_investment:,.2f}")
-        p_col3.metric("Current Value", f"₹{current_value:,.2f}")
-        p_col4.metric(
-            "Virtual P&L",
-            f"₹{virtual_pnl:+,.2f} ({virtual_pnl_pct:+.2f}%)",
-            f"{priced_positions} of {len(open_buys)} positions priced",
-            delta_color="off",
-        )
+            fetched_at = strat_price_info.get("fetched_at")
+            ltd = strat_price_info.get("last_trading_date")
+            if fetched_at and open_syms:
+                elapsed = max(0, int(time.time() - float(fetched_at)))
+                syms_preview = ", ".join(open_syms[:6]) + (
+                    f" (+{len(open_syms) - 6} more)" if len(open_syms) > 6 else ""
+                )
+                ltd_info = f" (LTD: {ltd})" if ltd else ""
+                st.caption(
+                    f"Prices fetched {elapsed}s ago{ltd_info} — {syms_preview}. Click Refresh Now for the latest."
+                )
+            elif open_syms:
+                st.caption("Click Refresh Now to fetch latest NSE prices for open positions.")
 
-    # 6 KPI Metric Cards
-    m1, m2, m3, m4, m5, m6 = st.columns(6)
-    m1.metric("BUY ROWS", f"{len(buys)}", border=True, height="stretch")
-    m2.metric("SELL TXNS", f"{len(sells)}", border=True, height="stretch")
-    m3.metric(
-        "NET QTY",
-        f"{net_qty:g} Units",
-        f"Sold Qty: {sold_qty:g} Units",
-        delta_color="off",
-        border=True,
-        height="stretch",
-    )
-    m4.metric(
-        "BASE INVESTMENT",
-        f"₹{base_investment:,.2f}",
-        border=True,
-        height="stretch",
-    )
-    m5.metric(
-        "VIRTUAL P&L",
-        f"₹{virtual_pnl:+,.2f}",
-        f"{virtual_pnl_pct:+.2f}%",
-        border=True,
-        height="stretch",
-    )
-    m6.metric(
-        "BOOKED PROFIT",
-        f"₹{booked_profit:+,.2f}",
-        border=True,
-        height="stretch",
-    )
+        if refresh_clicked and open_syms:
+            with st.spinner("Refreshing live NSE prices..."):
+                for sym in open_syms:
+                    live_prices.pop(sym, None)
+                _refresh_holdings_prices_now(open_syms, strat_price_info)
+            st.rerun()
+    else:
+        st.markdown(_portfolio_kpi_strip_html(snap), unsafe_allow_html=True)
 
-    # Refresh Now Row
-    with st.container(horizontal=True, vertical_alignment="center"):
-        refresh_clicked = st.button(
-            "Refresh Now",
-            icon=":material/refresh:",
-            key=f"refresh_holdings_btn_{k}",
-            disabled=len(open_buys) == 0,
-        )
-        open_syms = sorted({str(b["symbol"]) for b in open_buys})
-        fetched_at = strat_price_info.get("fetched_at")
-        ltd = strat_price_info.get("last_trading_date")
-        if fetched_at and open_syms:
-            elapsed = max(0, int(time.time() - float(fetched_at)))
-            syms_preview = ", ".join(open_syms[:6])
-            if len(open_syms) > 6:
-                syms_preview += f" (+{len(open_syms) - 6} more)"
-            ltd_info = f" (LTD: {ltd})" if ltd else ""
-            st.caption(
-                f"Prices fetched {elapsed}s ago{ltd_info} — {syms_preview}. Click Refresh Now for the latest."
-            )
-        elif open_syms:
-            st.caption("Click Refresh Now to fetch live NSE prices for open holdings.")
-        else:
-            st.caption("Add a BUY position below to begin tracking live holdings.")
-
-    if refresh_clicked and open_syms:
-        with st.spinner("Refreshing live NSE prices..."):
-            client = nse_client.NSEClient()
-            fetched = client.fetch_batch(
-                [file_parser.StockInput(symbol=s) for s in open_syms],
-                rsi_period=RSI_PERIOD,
-                max_workers=8,
-            )
-            for res in fetched:
-                if res.current_price is not None:
-                    live_prices[res.symbol] = float(res.current_price)
-            missing_syms = [s for s in open_syms if s not in live_prices]
-            if missing_syms:
-                try:
-                    from nifty_rsi import nse_mcp_client
-
-                    reit_quotes = nse_mcp_client.fetch_official_52w_reit(
-                        missing_syms, workers=4, pauses=(0,)
-                    )
-                    for sym, q in reit_quotes.items():
-                        if q.get("current_price") is not None:
-                            live_prices[sym] = float(q["current_price"])
-                except Exception:
-                    pass
-            strat_price_info["fetched_at"] = time.time()
-            strat_price_info["last_trading_date"] = extract_last_trading_date(fetched)
-        st.rerun()
-
-    # Add New BUY Expander
-    with st.expander("Add New BUY", icon=":material/add:", expanded=True):
+    # ── Add New BUY Expander (preserves buy_symbol_*, buy_company_*, buy_price_*, buy_qty_*, save_buy_btn_*)
+    quick_sell_sym_key = f"quick_sell_sym_{k}"
+    edit_buy_id_key = f"edit_buy_id_{k}"
+    edit_sell_id_key = f"edit_sell_id_{k}"
+    buy_expanded = not buys or bool(st.session_state.get(f"buy_symbol_{k}", "").strip())
+    with st.expander("Add New BUY", icon=":material/add:", expanded=buy_expanded):
         st.info(
             "Your data is permanently saved to your account — it stays until you delete it. Click Save BUY when ready."
         )
@@ -1148,40 +1507,17 @@ def render_holdings_tab(
                 placeholder="Auto-filled when symbol is entered · editable",
                 key=f"buy_company_{k}",
             )
-            buy_date = st.date_input(
-                "Buy Date *",
-                value=date.today(),
-                key=f"buy_date_{k}",
-            )
+            buy_date = st.date_input("Buy Date *", value=date.today(), key=f"buy_date_{k}")
         with col_right:
             buy_price = st.number_input(
-                "Buy Price (₹) *",
-                min_value=0.0,
-                value=0.0,
-                step=1.0,
-                format="%.4f",
-                key=f"buy_price_{k}",
+                "Buy Price (₹) *", min_value=0.0, value=0.0, step=1.0, format="%.4f", key=f"buy_price_{k}"
             )
             buy_qty = st.number_input(
-                "Buy Qty *",
-                min_value=0.0,
-                value=0.0,
-                step=1.0,
-                format="%.4f",
-                key=f"buy_qty_{k}",
+                "Buy Qty *", min_value=0.0, value=0.0, step=1.0, format="%.4f", key=f"buy_qty_{k}"
             )
-            buy_notes = st.text_input(
-                "Notes",
-                placeholder="Optional entry rationale",
-                key=f"buy_notes_{k}",
-            )
+            buy_notes = st.text_input("Notes", placeholder="Optional entry rationale", key=f"buy_notes_{k}")
 
-        if st.button(
-            "Save BUY",
-            type="primary",
-            icon=":material/save:",
-            key=f"save_buy_btn_{k}",
-        ):
+        if st.button("Save BUY", type="primary", icon=":material/save:", key=f"save_buy_btn_{k}"):
             try:
                 storage.add_holding_buy(
                     strategy=strategy.title,
@@ -1199,61 +1535,203 @@ def render_holdings_tab(
             except ValueError as err:
                 st.error(str(err))
 
-    # Open BUY Positions Table
-    if buys:
+    # ── Quick Profit-Booking SELL Form (when triggered from Open Positions)
+    active_sell_sym = st.session_state.get(quick_sell_sym_key)
+    if active_sell_sym and active_sell_sym in per_symbol and float(per_symbol[active_sell_sym]["net_qty"]) > 1e-9:
+        st_sym = per_symbol[active_sell_sym]
         with st.container(border=True):
-            st.subheader("BUY Positions", anchor=False)
-            pos_rows = []
-            for b in buys:
-                sym = str(b["symbol"])
-                b_px = float(b["buy_price"])
-                b_qty = float(b["buy_qty"])
-                rem_qty = float(b["remaining_qty"])
-                cur_px = live_prices.get(sym)
-                base_val = b_px * rem_qty
-                cur_val = (cur_px * rem_qty) if cur_px is not None else None
-                v_pnl = (cur_val - base_val) if cur_val is not None else None
-                v_pct = (
-                    (v_pnl / base_val * 100.0)
-                    if (v_pnl is not None and base_val > 0)
-                    else None
-                )
-                pos_rows.append(
-                    {
-                        "ID": int(b["id"]),
-                        "Symbol": sym,
-                        "Company Name": b["company_name"] or sym,
-                        "Buy Date": b["buy_date"],
-                        "Buy Qty": b_qty,
-                        "Remaining Qty": rem_qty,
-                        "Buy Price": b_px,
-                        "Current Price": cur_px,
-                        "Base Investment": base_val,
-                        "Current Value": cur_val,
-                        "Virtual P&L": v_pnl,
-                        "P&L %": v_pct,
-                        "Notes": b["notes"] or "",
-                    }
-                )
-            pos_df = pd.DataFrame(pos_rows)
-            st.dataframe(
-                pos_df,
-                hide_index=True,
-                column_config={
-                    "Buy Price": st.column_config.NumberColumn(format="₹%.2f"),
-                    "Current Price": st.column_config.NumberColumn(format="₹%.2f"),
-                    "Base Investment": st.column_config.NumberColumn(format="₹%.2f"),
-                    "Current Value": st.column_config.NumberColumn(format="₹%.2f"),
-                    "Virtual P&L": st.column_config.NumberColumn(format="₹%.2f"),
-                    "P&L %": st.column_config.NumberColumn(format="%.2f%%"),
-                },
-                alt=f"{strategy.title} holdings BUY positions table",
+            st.markdown(f"### 📤 Record Profit-Booking SELL — **{active_sell_sym}**")
+            st.caption(
+                f"Net position: **{float(st_sym['net_qty']):,.4g} units** · "
+                f"Avg buy price: ₹{float(st_sym['avg_buy_price']):,.2f} · "
+                f"Locked Base Investment: ₹{float(st_sym['buy_cost']):,.2f}"
             )
+            q1, q2 = st.columns(2)
+            with q1:
+                qs_qty = st.number_input(
+                    "Sell Qty *", min_value=0.0, format="%.4f", key=f"qs_qty_{k}_{active_sell_sym}"
+                )
+                qs_price = st.number_input(
+                    "Sell Price (₹) *", min_value=0.0, format="%.4f", key=f"qs_price_{k}_{active_sell_sym}"
+                )
+            with q2:
+                qs_date = st.date_input("Sell Date *", value=date.today(), key=f"qs_date_{k}_{active_sell_sym}")
+                qs_notes = st.text_input("Sell Notes", placeholder="Profit booking", key=f"qs_notes_{k}_{active_sell_sym}")
+            b1, b2 = st.columns(2)
+            if b1.button("Confirm Profit Book SELL", type="primary", width="stretch", key=f"qs_confirm_{k}"):
+                try:
+                    storage.add_holding_sell_fifo(
+                        strategy=strategy.title,
+                        symbol=str(active_sell_sym),
+                        sell_price=float(qs_price),
+                        sell_qty=float(qs_qty),
+                        sell_date=qs_date.isoformat(),
+                        notes=qs_notes,
+                        user_id=user.user_id,
+                    )
+                    _invalidate_db_caches()
+                    st.session_state.pop(quick_sell_sym_key, None)
+                    st.success(f"Recorded FIFO SELL of {qs_qty:,.4g} {active_sell_sym} @ ₹{qs_price:,.2f}.")
+                    st.rerun()
+                except ValueError as err:
+                    st.error(str(err))
+            if b2.button("Cancel", width="stretch", key=f"qs_cancel_{k}"):
+                st.session_state.pop(quick_sell_sym_key, None)
+                st.rerun()
+
+    # ── Edit BUY / Edit SELL Forms (when triggered from All Transactions)
+    edit_buy_id = st.session_state.get(edit_buy_id_key)
+    if edit_buy_id is not None:
+        eb = next((b for b in buys if int(b["id"]) == int(edit_buy_id)), None)
+        if eb is not None:
+            with st.expander(f"✏️ Edit BUY #{eb['id']} — {eb['symbol']}", expanded=True):
+                ec1, ec2 = st.columns(2)
+                e_sym = ec1.text_input("Symbol *", value=str(eb["symbol"]), key=f"eb_sym_{k}_{eb['id']}")
+                e_comp = ec1.text_input("Company", value=str(eb.get("company_name") or ""), key=f"eb_comp_{k}_{eb['id']}")
+                e_date = ec1.date_input(
+                    "Buy Date *", value=date.fromisoformat(str(eb["buy_date"])), key=f"eb_date_{k}_{eb['id']}"
+                )
+                e_price = ec2.number_input(
+                    "Buy Price (₹) *", min_value=0.0, value=float(eb["buy_price"]), format="%.4f", key=f"eb_px_{k}_{eb['id']}"
+                )
+                e_qty = ec2.number_input(
+                    "Buy Qty *", min_value=0.0, value=float(eb["buy_qty"]), format="%.4f", key=f"eb_qty_{k}_{eb['id']}"
+                )
+                e_notes = ec2.text_input("Notes", value=str(eb.get("notes") or ""), key=f"eb_notes_{k}_{eb['id']}")
+                eb1, eb2 = st.columns(2)
+                if eb1.button("Save Changes", type="primary", width="stretch", key=f"eb_save_{k}"):
+                    try:
+                        storage.update_holding_buy(
+                            buy_id=int(eb["id"]),
+                            symbol=e_sym,
+                            company_name=e_comp,
+                            buy_price=float(e_price),
+                            buy_qty=float(e_qty),
+                            buy_date=e_date.isoformat(),
+                            notes=e_notes,
+                            user_id=user.user_id,
+                        )
+                        _invalidate_db_caches()
+                        st.session_state.pop(edit_buy_id_key, None)
+                        st.success(f"Updated BUY #{eb['id']}.")
+                        st.rerun()
+                    except ValueError as err:
+                        st.error(str(err))
+                if eb2.button("Cancel Edit", width="stretch", key=f"eb_cancel_{k}"):
+                    st.session_state.pop(edit_buy_id_key, None)
+                    st.rerun()
+
+    edit_sell_id = st.session_state.get(edit_sell_id_key)
+    if edit_sell_id is not None:
+        es = next((s for s in sells if int(s["id"]) == int(edit_sell_id)), None)
+        if es is not None:
+            with st.expander(f"✏️ Edit SELL #{es['id']} — {es['symbol']}", expanded=True):
+                es1, es2 = st.columns(2)
+                es_qty = es1.number_input(
+                    "Sell Qty *", min_value=0.0, value=float(es["sell_qty"]), format="%.4f", key=f"es_qty_{k}_{es['id']}"
+                )
+                es_px = es1.number_input(
+                    "Sell Price (₹) *", min_value=0.0, value=float(es["sell_price"]), format="%.4f", key=f"es_px_{k}_{es['id']}"
+                )
+                es_date = es2.date_input(
+                    "Sell Date *", value=date.fromisoformat(str(es["sell_date"])), key=f"es_date_{k}_{es['id']}"
+                )
+                es_notes = es2.text_input("Notes", value=str(es.get("notes") or ""), key=f"es_notes_{k}_{es['id']}")
+                esb1, esb2 = st.columns(2)
+                if esb1.button("Save SELL Changes", type="primary", width="stretch", key=f"es_save_{k}"):
+                    try:
+                        storage.update_holding_sell(
+                            sell_id=int(es["id"]),
+                            sell_price=float(es_px),
+                            sell_qty=float(es_qty),
+                            sell_date=es_date.isoformat(),
+                            notes=es_notes,
+                            user_id=user.user_id,
+                        )
+                        _invalidate_db_caches()
+                        st.session_state.pop(edit_sell_id_key, None)
+                        st.success(f"Updated SELL #{es['id']}.")
+                        st.rerun()
+                    except ValueError as err:
+                        st.error(str(err))
+                if esb2.button("Cancel SELL Edit", width="stretch", key=f"es_cancel_{k}"):
+                    st.session_state.pop(edit_sell_id_key, None)
+                    st.rerun()
+
+    # ── Grouped Open Positions Cards (with Qty to Sell to Book Profit + Profit-Gated Sell)
+    open_sym_stats = [v for v in per_symbol.values() if float(v["net_qty"]) > 1e-9]
+    if open_sym_stats:
+        with st.expander(f"📂 Open Positions ({len(open_sym_stats)} symbol(s))", expanded=True):
+            for st_sym in open_sym_stats:
+                sym = str(st_sym["symbol"])
+                company = str(st_sym["company_name"])
+                lot_cnt = int(st_sym["lot_count"])
+                avg_bp = float(st_sym["avg_buy_price"])
+                net_q = float(st_sym["net_qty"])
+                base_c = float(st_sym["buy_cost"])
+                live = st_sym["live_price"]
+                cur_v = st_sym["current_value"]
+                pnl = st_sym["virtual_pnl"]
+                pnl_pct = st_sym["virtual_pnl_pct"]
+                q_sell = int(st_sym["qty_to_sell"])
+
+                cur_px_str = f"₹{float(live):,.2f}" if live is not None else "—"
+                cur_val_str = f"₹{float(cur_v):,.2f}" if cur_v is not None else "—"
+                if pnl is not None and pnl_pct is not None:
+                    pos = float(pnl) >= 0
+                    p_fg = "#15803d" if pos else "#dc2626"
+                    p_bg = "rgba(22,163,74,0.14)" if pos else "rgba(220,38,38,0.14)"
+                    pnl_html = f"<span style='font-weight:800;color:{p_fg};background:{p_bg};padding:2px 6px;border-radius:4px;'>₹{float(pnl):+,.2f} ({float(pnl_pct):+.2f}%)</span>"
+                else:
+                    pnl_html = "<span style='opacity:0.7;'>⏳ Refresh for P&L</span>"
+
+                if q_sell > 0 and live is not None:
+                    rem_after = max(0.0, net_q - q_sell)
+                    q_label = f"Sell All ({int(net_q)})" if q_sell >= net_q else f"{q_sell}"
+                    q_sub = "Full profit locked" if q_sell >= net_q else f"({rem_after:,.4g} remain after)"
+                    q_clr = "#7c3aed"
+                elif live is not None:
+                    q_label, q_sub, q_clr = "—", "Not in profit", "#dc2626"
+                else:
+                    q_label, q_sub, q_clr = "—", "Refresh for price", "#64748b"
+
+                c1, c2, c3, c4, c5, c6, c7, c8, c9 = st.columns([2, 1.5, 1.5, 1, 1.7, 1.7, 2, 1.8, 1])
+                c1.markdown(f"**{sym}**  \n<small>{company} · {lot_cnt} lot(s)</small>", unsafe_allow_html=True)
+                c2.markdown(f"<small>Avg Price</small><br><b>₹{avg_bp:,.2f}</b>", unsafe_allow_html=True)
+                c3.markdown(f"<small>Current Price</small><br><b>{cur_px_str}</b>", unsafe_allow_html=True)
+                c4.markdown(f"<small>Net Qty</small><br><b>{net_q:,.4g}</b>", unsafe_allow_html=True)
+                c5.markdown(f"<small>Base Inv</small><br><b>₹{base_c:,.2f}</b>", unsafe_allow_html=True)
+                c6.markdown(f"<small>Current Val</small><br><b>{cur_val_str}</b>", unsafe_allow_html=True)
+                c7.markdown(f"<small>Virtual P&amp;L</small><br>{pnl_html}", unsafe_allow_html=True)
+                c8.markdown(
+                    f"<small>Qty to Sell to Book Profit</small><br>"
+                    f"<b style='color:{q_clr};font-size:1rem;'>{q_label}</b> <small>{q_sub}</small>",
+                    unsafe_allow_html=True,
+                )
+                ok_sell, help_sell = sell_gate(float(pnl) if pnl is not None else None)
+                with c9:
+                    if st.button(
+                        "📤 Sell",
+                        key=f"op_sell_{sym}_{k}",
+                        type="primary" if (ok_sell and q_sell > 0) else "secondary",
+                        disabled=not ok_sell,
+                        help=help_sell,
+                        width="stretch",
+                    ):
+                        st.session_state[quick_sell_sym_key] = sym
+                        if q_sell > 0:
+                            st.session_state[f"qs_qty_{k}_{sym}"] = float(min(q_sell, int(net_q)) or q_sell)
+                        elif net_q > 0:
+                            st.session_state[f"qs_qty_{k}_{sym}"] = float(net_q)
+                        if live is not None and float(live) > 0:
+                            st.session_state[f"qs_price_{k}_{sym}"] = float(live)
+                        st.rerun()
+                st.divider()
 
     if after_open_positions_fn is not None:
         after_open_positions_fn(open_buys)
 
-    # Record SELL Transaction Expander
+    # ── Manual Record SELL Transaction Expander
     if open_buys:
         with st.expander("Record SELL Transaction", icon=":material/sell:"):
             buy_options = {
@@ -1271,19 +1749,13 @@ def render_holdings_tab(
                     format_func=lambda bid: buy_options[bid],
                     key=f"sell_buy_id_{k}",
                 )
-                selected_buy = next(
-                    b for b in open_buys if int(b["id"]) == int(chosen_buy_id)
-                )
-                sell_date = st.date_input(
-                    "Sell Date *",
-                    value=date.today(),
-                    key=f"sell_date_{k}",
-                )
+                selected_buy = next(b for b in open_buys if int(b["id"]) == int(chosen_buy_id))
+                sell_date = st.date_input("Sell Date *", value=date.today(), key=f"sell_date_{k}")
             with s_col2:
                 sell_price = st.number_input(
                     "Sell Price (₹) *",
                     min_value=0.0,
-                    value=0.0,
+                    value=float(live_prices.get(str(selected_buy["symbol"]).upper(), 0.0)),
                     step=1.0,
                     format="%.4f",
                     key=f"sell_price_{k}",
@@ -1297,17 +1769,8 @@ def render_holdings_tab(
                     format="%.4f",
                     key=f"sell_qty_{k}",
                 )
-            sell_notes = st.text_input(
-                "Sell Notes",
-                placeholder="Optional exit note",
-                key=f"sell_notes_{k}",
-            )
-            if st.button(
-                "Save SELL",
-                type="primary",
-                icon=":material/check:",
-                key=f"save_sell_btn_{k}",
-            ):
+            sell_notes = st.text_input("Sell Notes", placeholder="Optional exit note", key=f"sell_notes_{k}")
+            if st.button("Save SELL", type="primary", icon=":material/check:", key=f"save_sell_btn_{k}"):
                 try:
                     storage.add_holding_sell(
                         buy_id=int(chosen_buy_id),
@@ -1323,81 +1786,211 @@ def render_holdings_tab(
                 except ValueError as err:
                     st.error(str(err))
 
-    # SELL History & Delete Management
-    if sells or buys:
-        with st.expander("SELL Transactions & Manage Entries", icon=":material/receipt_long:"):
-            if sells:
-                st.markdown("**Recorded SELL Transactions**")
-                sell_df = pd.DataFrame(
-                    [
-                        {
-                            "Sell ID": int(s["id"]),
-                            "Buy ID": int(s["buy_id"]),
-                            "Symbol": s["symbol"],
-                            "Sell Date": s["sell_date"],
-                            "Sell Qty": float(s["sell_qty"]),
-                            "Buy Price": float(s["buy_price"]),
-                            "Sell Price": float(s["sell_price"]),
-                            "Booked Profit": float(s["booked_profit"]),
-                            "Notes": s["notes"] or "",
-                        }
-                        for s in sells
-                    ]
+    # ── All Transactions Ledger + Edit / Delete / Export
+    if buys or sells:
+        with st.expander("📋 All Transactions & Manage Entries", expanded=False):
+            ledger_rows = []
+            for b in buys:
+                sym = str(b["symbol"]).upper()
+                ss = per_symbol[sym]
+                live = ss["live_price"]
+                b_px = float(b["buy_price"])
+                b_qty = float(b["buy_qty"])
+                rem = float(b["remaining_qty"])
+                lot_pnl = ((float(live) - b_px) * b_qty) if live is not None else None
+                lot_pct = ((lot_pnl / (b_px * b_qty)) * 100.0) if (lot_pnl is not None and b_px * b_qty > 0) else None
+                ledger_rows.append(
+                    {
+                        "_id": int(b["id"]),
+                        "Txn": "BUY",
+                        "Symbol": sym,
+                        "Company": str(b.get("company_name") or sym),
+                        "Buy Date": str(b["buy_date"]),
+                        "Buy Price (₹)": b_px,
+                        "Qty": b_qty,
+                        "Invested (₹)": round(b_px * b_qty, 2),
+                        "Remaining": rem,
+                        "Base Inv (₹)": round(float(ss["buy_cost"]), 2),
+                        "Avg Price (₹)": round(float(ss["avg_buy_price"]), 2),
+                        "Net Qty": float(ss["net_qty"]),
+                        "Current Price": float(live) if live is not None else None,
+                        "Cur Value (₹)": round(float(ss["current_value"]), 2) if ss["current_value"] is not None else None,
+                        "P&L (₹)": round(lot_pnl, 2) if lot_pnl is not None else None,
+                        "P&L %": round(lot_pct, 2) if lot_pct is not None else None,
+                        "Booked Proceeds (₹)": None,
+                        "Total Booked (₹)": round(float(ss["booked_proceeds"]), 2),
+                        "Sell Date": "—",
+                        "Sell Price (₹)": None,
+                        "Sell Qty": None,
+                        "Notes": str(b.get("notes") or ""),
+                    }
                 )
-                st.dataframe(
-                    sell_df,
-                    hide_index=True,
-                    column_config={
-                        "Buy Price": st.column_config.NumberColumn(format="₹%.2f"),
-                        "Sell Price": st.column_config.NumberColumn(format="₹%.2f"),
-                        "Booked Profit": st.column_config.NumberColumn(format="₹%.2f"),
-                    },
-                    alt=f"{strategy.title} recorded SELL transactions",
+            for s in sells:
+                sym = str(s["symbol"]).upper()
+                ss = per_symbol.get(sym, {})
+                sp = float(s["sell_price"])
+                sq = float(s["sell_qty"])
+                bp = float(s.get("buy_price") or 0.0)
+                pct_s = ((sp - bp) / bp * 100.0) if bp > 0 else None
+                ledger_rows.append(
+                    {
+                        "_id": int(s["id"]),
+                        "Txn": "SELL",
+                        "Symbol": sym,
+                        "Company": str(s.get("company_name") or sym),
+                        "Buy Date": str(s.get("buy_date") or "—"),
+                        "Buy Price (₹)": bp,
+                        "Qty": None,
+                        "Invested (₹)": None,
+                        "Remaining": None,
+                        "Base Inv (₹)": round(float(ss.get("buy_cost", 0.0)), 2),
+                        "Avg Price (₹)": round(float(ss.get("avg_buy_price", 0.0)), 2),
+                        "Net Qty": float(ss.get("net_qty", 0.0)),
+                        "Current Price": sp,
+                        "Cur Value (₹)": None,
+                        "P&L (₹)": None,
+                        "P&L %": round(pct_s, 2) if pct_s is not None else None,
+                        "Booked Proceeds (₹)": round(sp * sq, 2),
+                        "Total Booked (₹)": round(float(ss.get("booked_proceeds", 0.0)), 2),
+                        "Sell Date": str(s["sell_date"]),
+                        "Sell Price (₹)": sp,
+                        "Sell Qty": sq,
+                        "Notes": str(s.get("notes") or ""),
+                    }
                 )
 
-            d1, d2 = st.columns(2)
-            if buys:
-                with d1:
-                    del_buy_map = {
-                        int(b["id"]): f"BUY #{b['id']} · {b['symbol']} ({b['buy_date']})"
-                        for b in buys
-                    }
-                    del_buy_id = st.selectbox(
-                        "Delete BUY entry",
-                        options=list(del_buy_map.keys()),
-                        format_func=lambda bid: del_buy_map[bid],
-                        key=f"del_buy_sel_{k}",
+            all_df = pd.DataFrame(ledger_rows)
+            disp_df = all_df.drop(columns=["_id"])
+            evt = st.dataframe(
+                disp_df,
+                hide_index=True,
+                width="stretch",
+                on_select="rerun",
+                selection_mode="multi-row",
+                column_config={
+                    "Buy Price (₹)": st.column_config.NumberColumn(format="₹%.2f"),
+                    "Invested (₹)": st.column_config.NumberColumn(format="₹%,.2f"),
+                    "Base Inv (₹)": st.column_config.NumberColumn(format="₹%,.2f"),
+                    "Avg Price (₹)": st.column_config.NumberColumn(format="₹%.2f"),
+                    "Current Price": st.column_config.NumberColumn(format="₹%.2f"),
+                    "Cur Value (₹)": st.column_config.NumberColumn(format="₹%,.2f"),
+                    "P&L (₹)": st.column_config.NumberColumn(format="₹%+,.2f"),
+                    "P&L %": st.column_config.NumberColumn(format="%+.2f%%"),
+                    "Booked Proceeds (₹)": st.column_config.NumberColumn(format="₹%,.2f"),
+                    "Total Booked (₹)": st.column_config.NumberColumn(format="₹%,.2f"),
+                    "Sell Price (₹)": st.column_config.NumberColumn(format="₹%.2f"),
+                },
+                key=f"holdings_ledger_{k}",
+                alt=f"{strategy.title} complete BUY and SELL transactions ledger",
+            )
+            sel_idx = evt.selection.rows if evt and getattr(evt, "selection", None) else []
+            if len(sel_idx) == 1:
+                chosen = all_df.iloc[sel_idx[0]]
+                rid = int(chosen["_id"])
+                rtxn = str(chosen["Txn"])
+                rsym = str(chosen["Symbol"])
+                b1, b2, _ = st.columns([1, 1, 3])
+                if b1.button(f"✏️ Edit {rtxn}", key=f"edit_row_btn_{k}", width="stretch"):
+                    if rtxn == "BUY":
+                        st.session_state[edit_buy_id_key] = rid
+                        st.session_state.pop(edit_sell_id_key, None)
+                    else:
+                        st.session_state[edit_sell_id_key] = rid
+                        st.session_state.pop(edit_buy_id_key, None)
+                    st.rerun()
+                if b2.button(f"🗑 Delete {rtxn}", key=f"del_row_btn_{k}", width="stretch"):
+                    if rtxn == "BUY":
+                        storage.delete_holding_buy(rid, user_id=user.user_id)
+                    else:
+                        storage.delete_holding_sell(rid, user_id=user.user_id)
+                    _invalidate_db_caches()
+                    st.toast(f"Deleted {rtxn} #{rid} ({rsym}).")
+                    st.rerun()
+            elif len(sel_idx) > 1:
+                if st.button(f"🗑 Delete Selected ({len(sel_idx)})", key=f"del_multi_btn_{k}"):
+                    for idx in sel_idx:
+                        chosen = all_df.iloc[idx]
+                        rid = int(chosen["_id"])
+                        if chosen["Txn"] == "BUY":
+                            storage.delete_holding_buy(rid, user_id=user.user_id)
+                        else:
+                            storage.delete_holding_sell(rid, user_id=user.user_id)
+                    _invalidate_db_caches()
+                    st.rerun()
+
+            ec1, ec2 = st.columns(2)
+            ts_slug = datetime.now().strftime("%Y%m%d_%H%M")
+            ec1.download_button(
+                "📥 Download CSV",
+                data=disp_df.to_csv(index=False).encode("utf-8"),
+                file_name=f"holdings_{k}_{ts_slug}.csv",
+                mime="text/csv",
+                key=f"holdings_csv_{k}",
+            )
+            ec2.download_button(
+                "📥 Download Excel",
+                data=_to_excel_bytes(disp_df),
+                file_name=f"holdings_{k}_{ts_slug}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                key=f"holdings_xlsx_{k}",
+            )
+
+    # ── Signal Sections (Book Profit >3.14%, Averaging Zone <=3.14%, Sell Summary Card)
+    if buys or sells:
+        open_above = sorted(
+            [
+                v
+                for v in open_sym_stats
+                if v["virtual_pnl_pct"] is not None and float(v["virtual_pnl_pct"]) > SIGNAL_THRESHOLD_PCT
+            ],
+            key=lambda x: float(x["virtual_pnl_pct"] or 0.0),
+            reverse=True,
+        )
+        open_below = sorted(
+            [
+                v
+                for v in open_sym_stats
+                if v["virtual_pnl_pct"] is not None and float(v["virtual_pnl_pct"]) <= SIGNAL_THRESHOLD_PCT
+            ],
+            key=lambda x: float(x["virtual_pnl_pct"] or 0.0),
+        )
+        no_price = [v for v in open_sym_stats if v["virtual_pnl_pct"] is None]
+
+        if open_above:
+            with st.expander(
+                f"🔴 Virtual P&L > {SIGNAL_THRESHOLD_PCT}% — Book Profit Candidates ({len(open_above)})",
+                expanded=True,
+            ):
+                cols = st.columns(min(3, len(open_above)))
+                for i, stat in enumerate(open_above):
+                    cols[i % 3].markdown(_signal_holding_card_html(stat), unsafe_allow_html=True)
+
+        if open_below:
+            with st.expander(
+                f"🟢 Virtual P&L ≤ {SIGNAL_THRESHOLD_PCT}% — Averaging Zone ({len(open_below)})",
+                expanded=False,
+            ):
+                cols = st.columns(min(3, len(open_below)))
+                for i, stat in enumerate(open_below):
+                    cols[i % 3].markdown(_signal_holding_card_html(stat), unsafe_allow_html=True)
+
+        if sells:
+            total_bkd = float(snap["booked_profit"])
+            with st.expander(
+                f"✅ Realized Profit — SELL Transactions ({len(sells)}) · Booked ₹{total_bkd:+,.2f}",
+                expanded=False,
+            ):
+                st.markdown(_sell_summary_card_html(sells, total_bkd), unsafe_allow_html=True)
+
+        if no_price:
+            with st.expander(f"⏳ Live Price Needed — Open Positions ({len(no_price)})", expanded=False):
+                st.caption("Click Refresh Now above to load live NSE prices for these positions.")
+                for stat in no_price:
+                    st.markdown(
+                        f"**{stat['symbol']}** — {stat['company_name']} · "
+                        f"Avg ₹{float(stat['avg_buy_price']):,.2f} × {float(stat['net_qty']):,.4g} "
+                        f"= Base ₹{float(stat['buy_cost']):,.2f}"
                     )
-                    if st.button(
-                        "Delete BUY",
-                        icon=":material/delete:",
-                        key=f"del_buy_btn_{k}",
-                    ):
-                        storage.delete_holding_buy(int(del_buy_id), user_id=user.user_id)
-                        _invalidate_db_caches()
-                        st.toast("BUY entry deleted.", icon=":material/delete:")
-                        st.rerun()
-            if sells:
-                with d2:
-                    del_sell_map = {
-                        int(s["id"]): f"SELL #{s['id']} · {s['symbol']} ({s['sell_date']})"
-                        for s in sells
-                    }
-                    del_sell_id = st.selectbox(
-                        "Delete SELL entry",
-                        options=list(del_sell_map.keys()),
-                        format_func=lambda sid: del_sell_map[sid],
-                        key=f"del_sell_sel_{k}",
-                    )
-                    if st.button(
-                        "Delete SELL",
-                        icon=":material/delete:",
-                        key=f"del_sell_btn_{k}",
-                    ):
-                        storage.delete_holding_sell(int(del_sell_id), user_id=user.user_id)
-                        _invalidate_db_caches()
-                        st.toast("SELL transaction deleted.", icon=":material/delete:")
-                        st.rerun()
 
 
 def render_strategy_page(strategy: StrategyConfig, user: CurrentUser) -> None:

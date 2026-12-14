@@ -1107,37 +1107,55 @@ def render_etf_shop_page(user: CurrentUser) -> None:
                 key="etf_shop_gtt_amt",
             )
 
+            def _etf_cards_html(top: dict[str, list[dict[str, Any]]]) -> str:
+                def _zone_badge(z: str) -> str:
+                    zl = z.lower()
+                    if "green" in zl:
+                        return f"<span style='background:#dff3e7;color:#15803d;padding:2px 8px;border-radius:999px;font-weight:700;font-size:0.74rem;'>{z}</span>"
+                    if "red" in zl:
+                        return f"<span style='background:#fbe0e0;color:#b91c1c;padding:2px 8px;border-radius:999px;font-weight:700;font-size:0.74rem;'>{z}</span>"
+                    return f"<span>{z}</span>"
+
+                def _card_block(title_txt: str, accent: str, head_bg: str, metric_hdr: str, items: list[dict[str, Any]], m_key: str, m_fmt: str) -> str:
+                    rows_html = ""
+                    for idx, r in enumerate(items, start=1):
+                        val = r.get(m_key)
+                        m_str = format(float(val), m_fmt) if val is not None else "—"
+                        cmp_v = r.get("cmp")
+                        cmp_str = f"₹{float(cmp_v):,.2f}" if cmp_v is not None else "—"
+                        units_v = units_for(gtt_amt, cmp_v)
+                        u_str = f"{units_v:g}" if units_v is not None else "—"
+                        zone_str = str(r.get("gtt_output") or "—")
+                        rows_html += (
+                            f"<tr style='border-bottom:1px solid rgba(148,163,184,0.22);'>"
+                            f"<td style='padding:6px 9px;font-weight:700;'>#{idx}</td>"
+                            f"<td style='padding:6px 9px;text-align:right;font-weight:600;'>{m_str}</td>"
+                            f"<td style='padding:6px 9px;font-weight:700;'>NSE:{r['symbol']}</td>"
+                            f"<td style='padding:6px 9px;text-align:right;'>{cmp_str}</td>"
+                            f"<td style='padding:6px 9px;'>{_zone_badge(zone_str)}</td>"
+                            f"<td style='padding:6px 9px;text-align:right;font-weight:700;'>{u_str}</td></tr>"
+                        )
+                    if not items:
+                        rows_html = "<tr><td colspan='6' style='padding:8px 10px;opacity:0.7;'>No qualifying ETFs yet.</td></tr>"
+                    th = "style='padding:6px 9px;text-align:left;font-size:0.73rem;font-weight:700;opacity:0.85;border-bottom:1px solid rgba(148,163,184,0.3);'"
+                    return (
+                        f"<div style='border:1.5px solid {accent}55;border-radius:12px;overflow:hidden;margin-bottom:0.85rem;'>"
+                        f"<div style='background:{head_bg};color:{accent};font-weight:800;padding:7px 12px;font-size:0.88rem;'>{title_txt}</div>"
+                        f"<div style='overflow-x:auto;'><table style='width:100%;border-collapse:collapse;font-size:0.82rem;'>"
+                        f"<thead><tr><th {th}>Rank</th><th {th}>{metric_hdr}</th><th {th}>ETF Code</th>"
+                        f"<th {th}>CMP</th><th {th}>Zone</th><th {th}>Units</th></tr></thead>"
+                        f"<tbody>{rows_html}</tbody></table></div></div>"
+                    )
+
+                return (
+                    _card_block("🛒 Today Buy — Most Below 20 DMA", "#b4232f", "rgba(254,226,226,0.45)", "% vs 20 DMA", top["by_dma20"], "pct_vs_dma20", "+.2f")
+                    + _card_block("🛒 Today Buy — Lowest SRTV (CMP ÷ 124 DMA)", "#b4232f", "rgba(254,226,226,0.45)", "SRTV", top["by_srtv"], "srtv", ".4f")
+                    + _card_block("🛒 Today Buy — Closest to 52-Week Low", "#15803d", "rgba(220,252,231,0.45)", "% from 52W Low", top["by_low52"], "pct_vs_low", ".2f")
+                )
+
             def _shop_post(rows: list[dict[str, Any]]) -> None:
                 top = top_etf_shop_lists(rows, n=5)
-                c1, c2, c3 = st.columns(3)
-                cards = [
-                    (c1, "Top 5 Below 20 DMA", top["by_dma20"], "pct_vs_dma20", "% vs 20DMA"),
-                    (c2, "Top 5 Lowest SRTV (124 DMA)", top["by_srtv"], "srtv", "SRTV"),
-                    (c3, "Top 5 Near 52W Low", top["by_low52"], "pct_vs_low", "% vs 52W Low"),
-                ]
-                for col, heading, items, metric_key, label in cards:
-                    with col:
-                        with st.container(border=True):
-                            st.subheader(heading, anchor=False)
-                            if not items:
-                                st.caption("No qualifying ETFs.")
-                            else:
-                                mini = [
-                                    {
-                                        "Symbol": r["symbol"],
-                                        "CMP": r.get("cmp"),
-                                        label: r.get(metric_key),
-                                        "Units": units_for(gtt_amt, r.get("cmp")),
-                                        "Zone": r.get("gtt_output"),
-                                    }
-                                    for r in items
-                                ]
-                                st.dataframe(
-                                    pd.DataFrame(mini),
-                                    width="stretch",
-                                    hide_index=True,
-                                    alt=heading,
-                                )
+                st.markdown(_etf_cards_html(top), unsafe_allow_html=True)
 
             _render_generic_scanner(
                 "etf_shop",
@@ -1452,17 +1470,22 @@ def render_my_holdings_page(user: CurrentUser) -> None:
     all_buys = storage.list_all_holding_buys_for_user(user_id=user.user_id)
     all_sells = storage.list_all_holding_sells_for_user(user_id=user.user_id)
 
-    open_buys = [b for b in all_buys if float(b["remaining_qty"]) > 1e-9]
-    total_invested = sum(float(b["buy_price"]) * float(b["remaining_qty"]) for b in open_buys)
-    booked_profit = sum(float(s.get("booked_profit") or 0.0) for s in all_sells)
+    total_invested = sum(float(b["buy_price"]) * float(b["buy_qty"]) for b in all_buys)
+    booked_proceeds = sum(float(s["sell_price"]) * float(s["sell_qty"]) for s in all_sells)
+    realized_gain = sum(float(s.get("booked_profit") or 0.0) for s in all_sells)
 
     with st.container(border=True):
         st.subheader("Unified Cross-Strategy Portfolio Summary", anchor=False)
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("Total BUY Entries", len(all_buys), border=True)
         m2.metric("Total SELL Txns", len(all_sells), border=True)
-        m3.metric("Open Base Investment", f"₹{total_invested:,.2f}", border=True)
-        m4.metric("Total Booked Profit", f"₹{booked_profit:+,.2f}", border=True)
+        m3.metric("Locked Base Investment", f"₹{total_invested:,.2f}", border=True)
+        m4.metric(
+            "Booked Proceeds",
+            f"₹{booked_proceeds:+,.2f}",
+            f"Net Gain: ₹{realized_gain:+,.2f}",
+            border=True,
+        )
 
     asset_tabs = [
         ("equity", "Equity"),

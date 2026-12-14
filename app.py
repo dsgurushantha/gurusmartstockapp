@@ -19,12 +19,16 @@ from nifty_rsi.ui_theme import (
     render_hero_banner,
     render_sidebar_brand,
 )
+from nifty_rsi.table_pinning import install_pinned_dataframe, install_stale_notice
 
 st.set_page_config(
     page_title="GURU Smart Stock App",
     page_icon=":material/candlestick_chart:",
     layout="wide",
 )
+
+install_pinned_dataframe()
+install_stale_notice()
 
 
 @st.cache_resource(show_spinner=False)
@@ -124,6 +128,73 @@ with st.sidebar:
         ):
             if not is_admin_view:
                 st.session_state.active_view = "admin"
+                st.rerun()
+
+    @st.cache_data(ttl=60, show_spinner=False)
+    def _sidebar_scans(uid: str) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+        rsi_snaps = storage.list_snapshots(user_id=uid)[:8]
+        fund_snaps = storage.list_fundamental_scans(strategy="Fundamental Scanner", user_id=uid, limit=8)
+        return rsi_snaps, fund_snaps
+
+    with st.expander("📂 My Saved Scans", expanded=False):
+        rsi_snaps, fund_snaps = _sidebar_scans(current_user.user_id)
+        if not rsi_snaps and not fund_snaps:
+            st.caption("No saved scans yet.")
+        for snap in rsi_snaps:
+            c1, c2 = st.columns([4, 1])
+            lbl = f"📈 {str(snap['name'])[:20]} ({snap['stock_count']})"
+            if c1.button(lbl, key=f"sb_load_rsi_{snap['id']}", width="stretch"):
+                loaded = storage.load_snapshot(int(snap["id"]), user_id=current_user.user_id)
+                if loaded:
+                    from nifty_rsi import file_parser, strategies as _strats
+
+                    prof = str(loaded.get("profile") or "")
+                    target_strat = next((s for s in STRATEGIES if s.title == prof), STRATEGIES[0])
+                    bucket = _strats._ensure_strategy_state(target_strat, current_user)
+                    res_list = _strats.sort_results_default(loaded["results"])
+                    bucket["results"] = res_list
+                    bucket["parsed_stocks"] = [
+                        file_parser.StockInput(symbol=r.symbol, company_name=r.company_name)
+                        for r in res_list
+                    ]
+                    bucket["source_filename"] = loaded.get("source_filename")
+                    bucket["last_trading_date"] = loaded.get("last_trading_date")
+                    bucket["status_label"] = f"Loaded '{loaded['name']}' ({len(res_list)} stocks)"
+                    st.session_state.active_view = target_strat.key
+                    st.rerun()
+            if c2.button("🗑", key=f"sb_del_rsi_{snap['id']}", help="Delete scan"):
+                storage.delete_snapshot(int(snap["id"]), user_id=current_user.user_id)
+                st.cache_data.clear()
+                st.rerun()
+        for fsnap in fund_snaps:
+            c1, c2 = st.columns([4, 1])
+            lbl = f"💎 {str(fsnap['name'])[:20]} ({fsnap['stock_count']})"
+            if c1.button(lbl, key=f"sb_load_fund_{fsnap['id']}", width="stretch"):
+                loaded = storage.load_fundamental_scan_by_id(int(fsnap["id"]), user_id=current_user.user_id)
+                if loaded:
+                    from nifty_rsi import file_parser, fundamental_ui as _fui
+                    from nifty_rsi.fundamental_models import StockData
+
+                    froot = _fui._ensure_fundamental_state(current_user)
+                    rows_obj = []
+                    for r in loaded.get("rows") or []:
+                        if isinstance(r, dict):
+                            try:
+                                rows_obj.append(StockData(**r))
+                            except Exception:
+                                pass
+                    froot["results"] = rows_obj
+                    froot["parsed_stocks"] = [
+                        file_parser.StockInput(symbol=r.symbol, company_name=r.company_name)
+                        for r in rows_obj
+                    ]
+                    froot["source_filename"] = loaded.get("source_filename")
+                    froot["status_label"] = f"Loaded '{loaded['name']}' ({len(rows_obj)} stocks)"
+                    st.session_state.active_view = FUNDAMENTAL_STRATEGY.key
+                    st.rerun()
+            if c2.button("🗑", key=f"sb_del_fund_{fsnap['id']}", help="Delete scan"):
+                storage.delete_fundamental_scan(int(fsnap["id"]), user_id=current_user.user_id)
+                st.cache_data.clear()
                 st.rerun()
 
     if current_user.oidc_enabled:

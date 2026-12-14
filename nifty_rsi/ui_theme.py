@@ -2,10 +2,26 @@
 
 from __future__ import annotations
 
+import base64
+from functools import lru_cache
+from pathlib import Path
 from typing import Iterable
 
 import pandas as pd
 import streamlit as st
+
+_STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+
+
+@lru_cache(maxsize=8)
+def _load_static_data_uri(filename: str) -> str:
+    """Return a cached base64 data URI for a static asset, or empty string if absent."""
+    path = _STATIC_DIR / filename
+    if not path.is_file():
+        return ""
+    mime = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
+    raw = base64.b64encode(path.read_bytes()).decode("ascii")
+    return f"data:{mime};base64,{raw}"
 
 GLOBAL_UI_CSS = """
 <style>
@@ -94,32 +110,42 @@ section[data-testid="stSidebar"] .stButton > button:not([kind="primary"]):hover 
 
 /* ── Hero Page Banner ─────────────────────────────────────────────────────── */
 .guru-hero-banner {
-    border-radius: 14px;
-    padding: 1rem 1.35rem;
-    margin-bottom: 1rem;
+    position: relative;
+    border-radius: 16px;
+    padding: 1.15rem 1.5rem;
+    margin-bottom: 1.05rem;
     display: flex;
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
-    gap: 0.75rem;
+    gap: 0.9rem;
     color: #ffffff;
-    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.22);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background-size: cover;
+    background-position: right center;
+    background-repeat: no-repeat;
+    overflow: hidden;
 }
 .guru-hero-banner.theme-tech {
-    background: linear-gradient(125deg, #1d4ed8 0%, #4338ca 55%, #0284c7 100%);
+    background-color: #0b1630;
+    background-image: linear-gradient(105deg, rgba(11, 22, 48, 0.94) 0%, rgba(29, 78, 216, 0.72) 56%, rgba(15, 23, 42, 0.34) 100%);
 }
 .guru-hero-banner.theme-fundamental {
-    background: linear-gradient(125deg, #047857 0%, #0f766e 52%, #1d4ed8 100%);
+    background-color: #062b26;
+    background-image: linear-gradient(105deg, rgba(6, 43, 38, 0.94) 0%, rgba(4, 120, 87, 0.72) 56%, rgba(6, 78, 59, 0.32) 100%);
 }
 .guru-hero-banner.theme-guru {
-    background: linear-gradient(125deg, #4338ca 0%, #6d28d9 52%, #1d4ed8 100%);
+    background-color: #16133d;
+    background-image: linear-gradient(105deg, rgba(22, 19, 61, 0.94) 0%, rgba(67, 56, 202, 0.74) 56%, rgba(30, 58, 138, 0.32) 100%);
 }
 .guru-hero-banner.theme-etf {
-    background: linear-gradient(125deg, #0f766e 0%, #059669 52%, #0284c7 100%);
+    background-color: #07292a;
+    background-image: linear-gradient(105deg, rgba(7, 41, 42, 0.94) 0%, rgba(15, 118, 110, 0.74) 56%, rgba(2, 132, 199, 0.32) 100%);
 }
 .guru-hero-banner.theme-portfolio {
-    background: linear-gradient(125deg, #b45309 0%, #0f766e 55%, #1e3a8a 100%);
+    background-color: #141e18;
+    background-image: linear-gradient(105deg, rgba(15, 23, 42, 0.94) 0%, rgba(20, 83, 45, 0.78) 54%, rgba(180, 83, 9, 0.36) 100%);
 }
 .guru-hero-banner .hero-crumb {
     font-size: 0.72rem;
@@ -239,15 +265,25 @@ def inject_global_theme() -> None:
 
 
 def render_sidebar_brand(db_backend: str) -> None:
-    """Render sidebar branding header and active database indicator pill."""
+    """Render sidebar branding header with Gemini emblem and database status pill."""
+    emblem_uri = _load_static_data_uri("brand_emblem.jpg")
+    icon_html = (
+        f'<img src="{emblem_uri}" alt="GURU emblem" '
+        'style="width:42px;height:42px;border-radius:50%;object-fit:cover;'
+        'border:1.5px solid rgba(251,191,36,0.75);box-shadow:0 2px 10px rgba(0,0,0,0.35);flex-shrink:0;" />'
+        if emblem_uri
+        else '<span style="font-size:1.45rem;line-height:1;">📈</span>'
+    )
     st.markdown(
-        """
+        f"""
         <div class="guru-sidebar-brand">
             <div class="brand-top">
-                <span style="font-size:1.35rem;line-height:1;">📈</span>
-                <p class="brand-title">GURU Smart Stock App</p>
+                {icon_html}
+                <div>
+                    <p class="brand-title">GURU Smart Stock App</p>
+                    <p class="brand-sub">NSE MCP · NSE Quote · Screener.in</p>
+                </div>
             </div>
-            <p class="brand-sub">NSE MCP · NSE Quote · Screener.in</p>
         </div>
         """,
         unsafe_allow_html=True,
@@ -264,6 +300,15 @@ def render_sidebar_brand(db_backend: str) -> None:
         )
 
 
+_HERO_IMAGE_BY_THEME = {
+    "theme-tech": "hero_strategies.jpg",
+    "theme-guru": "hero_strategies.jpg",
+    "theme-fundamental": "hero_fundamentals.jpg",
+    "theme-etf": "hero_fundamentals.jpg",
+    "theme-portfolio": "hero_holdings.jpg",
+}
+
+
 def render_hero_banner(
     title: str,
     subtitle: str,
@@ -271,12 +316,29 @@ def render_hero_banner(
     category: str = "TECH",
     theme: str = "theme-tech",
 ) -> None:
-    """Render a full-width gradient hero banner for the active strategy/portfolio page."""
+    """Render a full-width gradient + custom Gemini artwork hero banner for the active view."""
     pills_html = "".join(f'<span class="guru-hero-pill">{b}</span>' for b in badges)
+    art_file = _HERO_IMAGE_BY_THEME.get(theme, "hero_strategies.jpg")
+    art_uri = _load_static_data_uri(art_file)
+    bg_override = ""
+    if art_uri:
+        overlays = {
+            "theme-tech": "linear-gradient(100deg, rgba(11,22,48,0.95) 0%, rgba(23,37,84,0.78) 50%, rgba(15,23,42,0.28) 100%)",
+            "theme-guru": "linear-gradient(100deg, rgba(22,19,61,0.95) 0%, rgba(55,48,163,0.78) 50%, rgba(15,23,42,0.28) 100%)",
+            "theme-fundamental": "linear-gradient(100deg, rgba(6,43,38,0.95) 0%, rgba(6,95,70,0.76) 50%, rgba(6,78,59,0.26) 100%)",
+            "theme-etf": "linear-gradient(100deg, rgba(7,41,42,0.95) 0%, rgba(15,118,110,0.76) 50%, rgba(8,47,73,0.26) 100%)",
+            "theme-portfolio": "linear-gradient(100deg, rgba(15,23,42,0.95) 0%, rgba(20,83,45,0.78) 50%, rgba(20,83,45,0.25) 100%)",
+        }
+        ov = overlays.get(theme, overlays["theme-tech"])
+        bg_override = (
+            f"background-image:{ov},url('{art_uri}');"
+            "background-size:cover;background-position:right center;"
+        )
+
     st.markdown(
         f"""
-        <div class="guru-hero-banner {theme}">
-            <div>
+        <div class="guru-hero-banner {theme}" style="{bg_override}">
+            <div style="max-width:66%;min-width:240px;">
                 <div class="hero-crumb">GURU Smart Stock Platform · {category}</div>
                 <div class="hero-title">{title}</div>
                 <div class="hero-sub">{subtitle}</div>

@@ -1004,7 +1004,7 @@ def list_holding_sells(
     db_path: Path | None = None,
     db_url: str | None = None,
 ) -> list[dict[str, object]]:
-    """List SELL transactions for a user and strategy including booked profit."""
+    """List SELL transactions for a user and strategy including booked profit & proceeds."""
     init_db(db_path=db_path, db_url=db_url)
     with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
         rows = _execute(
@@ -1014,8 +1014,11 @@ def list_holding_sells(
             SELECT
                 s.*,
                 b.buy_price,
+                b.buy_qty,
                 b.buy_date,
-                (s.sell_price - b.buy_price) * s.sell_qty AS booked_profit
+                b.company_name,
+                (s.sell_price - b.buy_price) * s.sell_qty AS booked_profit,
+                (s.sell_price * s.sell_qty) AS sell_proceeds
             FROM holdings_sells s
             JOIN holdings_buys b ON b.id = s.buy_id
             WHERE s.user_id = ? AND s.strategy = ?
@@ -1024,6 +1027,180 @@ def list_holding_sells(
             (user_id, strategy),
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+def add_holding_sell_fifo(
+    strategy: str,
+    symbol: str,
+    sell_price: float,
+    sell_qty: float,
+    sell_date: str,
+    notes: str = "",
+    user_id: str = DEFAULT_USER_ID,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> list[int]:
+    """Allocate a SELL quantity FIFO across open BUY lots for the given symbol."""
+    if sell_price <= 0:
+        raise ValueError("Sell price must be greater than zero.")
+    if sell_qty <= 0:
+        raise ValueError("Sell quantity must be greater than zero.")
+
+    clean_symbol = symbol.strip().upper()
+    buys = [
+        b
+        for b in list_holding_buys(
+            strategy=strategy, user_id=user_id, db_path=db_path, db_url=db_url
+        )
+        if str(b["symbol"]).upper() == clean_symbol and float(b["remaining_qty"]) > 1e-9
+    ]
+    buys.sort(key=lambda b: (str(b.get("buy_date") or ""), int(b["id"])))
+    total_rem = sum(float(b["remaining_qty"]) for b in buys)
+    if not buys or sell_qty > total_rem + 1e-6:
+        raise ValueError(
+            f"Sell quantity ({sell_qty:g}) exceeds total remaining quantity ({total_rem:g}) for {clean_symbol}."
+        )
+
+    remaining_to_sell = float(sell_qty)
+    sell_ids: list[int] = []
+    for lot in buys:
+        if remaining_to_sell <= 1e-9:
+            break
+        take = min(float(lot["remaining_qty"]), remaining_to_sell)
+        if take <= 1e-9:
+            continue
+        sid = add_holding_sell(
+            buy_id=int(lot["id"]),
+            sell_price=float(sell_price),
+            sell_qty=round(take, 6),
+            sell_date=sell_date,
+            notes=notes,
+            user_id=user_id,
+            db_path=db_path,
+            db_url=db_url,
+        )
+        sell_ids.append(sid)
+        remaining_to_sell -= take
+    return sell_ids
+
+
+def update_holding_buy(
+    buy_id: int,
+    symbol: str,
+    company_name: str,
+    buy_price: float,
+    buy_qty: float,
+    buy_date: str,
+    notes: str = "",
+    user_id: str = DEFAULT_USER_ID,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> None:
+    """Update an existing BUY position while preserving SELL consistency."""
+    clean_symbol = symbol.strip().upper()
+    if not clean_symbol:
+        raise ValueError("Symbol is required.")
+    if buy_price <= 0:
+        raise ValueError("Buy price must be greater than zero.")
+    if buy_qty <= 0:
+        raise ValueError("Buy quantity must be greater than zero.")
+
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        row = _execute(
+            conn,
+            is_pg,
+            """
+            SELECT b.id, COALESCE(SUM(s.sell_qty), 0.0) AS sold_qty
+            FROM holdings_buys b
+            LEFT JOIN holdings_sells s ON s.buy_id = b.id
+            WHERE b.id = ? AND b.user_id = ?
+            GROUP BY b.id
+            """,
+            (buy_id, user_id),
+        ).fetchone()
+        if row is None:
+            raise ValueError(f"BUY position #{buy_id} does not exist.")
+        sold_qty = float(row["sold_qty"] or 0.0)
+        if buy_qty + 1e-9 < sold_qty:
+            raise ValueError(
+                f"Buy qty ({buy_qty:g}) cannot be less than already sold qty ({sold_qty:g})."
+            )
+        _execute(
+            conn,
+            is_pg,
+            """
+            UPDATE holdings_buys
+            SET symbol = ?, company_name = ?, buy_price = ?, buy_qty = ?, buy_date = ?, notes = ?
+            WHERE id = ? AND user_id = ?
+            """,
+            (
+                clean_symbol,
+                (company_name or clean_symbol).strip(),
+                float(buy_price),
+                float(buy_qty),
+                buy_date,
+                notes.strip(),
+                buy_id,
+                user_id,
+            ),
+        )
+
+
+def update_holding_sell(
+    sell_id: int,
+    sell_price: float,
+    sell_qty: float,
+    sell_date: str,
+    notes: str = "",
+    user_id: str = DEFAULT_USER_ID,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> None:
+    """Update an existing SELL transaction, validating against lot remaining capacity."""
+    if sell_price <= 0:
+        raise ValueError("Sell price must be greater than zero.")
+    if sell_qty <= 0:
+        raise ValueError("Sell quantity must be greater than zero.")
+
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        cur = _execute(
+            conn,
+            is_pg,
+            "SELECT id, buy_id, sell_qty FROM holdings_sells WHERE id = ? AND user_id = ?",
+            (sell_id, user_id),
+        ).fetchone()
+        if cur is None:
+            raise ValueError(f"SELL transaction #{sell_id} does not exist.")
+        buy_id = int(cur["buy_id"])
+        lot = _execute(
+            conn,
+            is_pg,
+            """
+            SELECT b.buy_qty, COALESCE(SUM(s.sell_qty), 0.0) AS other_sold
+            FROM holdings_buys b
+            LEFT JOIN holdings_sells s ON s.buy_id = b.id AND s.id <> ?
+            WHERE b.id = ? AND b.user_id = ?
+            GROUP BY b.id, b.buy_qty
+            """,
+            (sell_id, buy_id, user_id),
+        ).fetchone()
+        max_avail = float(lot["buy_qty"]) - float(lot["other_sold"] or 0.0) if lot else sell_qty
+        if sell_qty > max_avail + 1e-9:
+            raise ValueError(
+                f"Sell quantity ({sell_qty:g}) exceeds available lot capacity ({max_avail:g})."
+            )
+        _execute(
+            conn,
+            is_pg,
+            """
+            UPDATE holdings_sells
+            SET sell_price = ?, sell_qty = ?, sell_date = ?, notes = ?
+            WHERE id = ? AND user_id = ?
+            """,
+            (float(sell_price), float(sell_qty), sell_date, notes.strip(), sell_id, user_id),
+        )
 
 
 def delete_holding_buy(
@@ -1385,7 +1562,8 @@ def list_all_holding_sells_for_user(
             SELECT s.id, s.buy_id, s.strategy, s.symbol, s.sell_price, s.sell_qty,
                    s.sell_date, s.notes, s.created_at,
                    b.buy_price, b.company_name,
-                   ((s.sell_price - b.buy_price) * s.sell_qty) AS booked_profit
+                   ((s.sell_price - b.buy_price) * s.sell_qty) AS booked_profit,
+                   (s.sell_price * s.sell_qty) AS sell_proceeds
             FROM holdings_sells s
             LEFT JOIN holdings_buys b ON b.id = s.buy_id
             WHERE s.user_id = ?
