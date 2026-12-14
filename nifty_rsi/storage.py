@@ -57,7 +57,12 @@ def _db_session(
     db_path: Path | None = None, db_url: str | None = None
 ) -> Iterator[tuple[object, bool]]:
     """Yield (connection, is_postgres) with automatic commit/close."""
-    resolved_url = db_url if db_url is not None else get_database_url()
+    if db_url is not None:
+        resolved_url: str | None = db_url
+    elif db_path is not None:
+        resolved_url = None
+    else:
+        resolved_url = get_database_url()
     if resolved_url:
         import psycopg
         from psycopg.rows import dict_row

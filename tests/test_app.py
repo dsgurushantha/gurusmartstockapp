@@ -53,6 +53,8 @@ def test_app_multi_strategy_watchlist_refresh_and_holdings(tmp_path: Path) -> No
 
     with (
         patch.object(storage, "DEFAULT_DB_PATH", temp_db),
+        patch.object(storage, "get_database_url", return_value=None),
+        patch("nifty_rsi.auth.is_oidc_configured", return_value=False),
         patch("nifty_rsi.nse_client.NSEClient", _FakeNSEClient),
     ):
         at = AppTest.from_file(app_path, default_timeout=10).run()
@@ -120,3 +122,44 @@ def test_app_multi_strategy_watchlist_refresh_and_holdings(tmp_path: Path) -> No
         assert not at_new.exception
         restored_df = at_new.dataframe[0].value
         assert restored_df["symbol"].tolist() == ["TCS", "RELIANCE"]
+
+
+def test_app_oidc_login_gate_and_user_isolation(tmp_path: Path) -> None:
+    temp_db = tmp_path / "oidc_test.db"
+    app_path = str(Path(__file__).resolve().parent.parent / "app.py")
+
+    with (
+        patch.object(storage, "DEFAULT_DB_PATH", temp_db),
+        patch.object(storage, "get_database_url", return_value=None),
+        patch("nifty_rsi.auth.is_oidc_configured", return_value=True),
+        patch("nifty_rsi.auth._get_admin_emails", return_value={"admin@example.com"}),
+    ):
+        # Unauthenticated visitor sees Sign in screen only
+        at_anon = AppTest.from_file(app_path, default_timeout=10)
+        at_anon.user = {"is_logged_in": False}
+        at_anon.run()
+        assert not at_anon.exception
+        assert at_anon.button(key="oidc_login_btn")
+
+        # Signed-in regular user does not see Admin Overview
+        at_user = AppTest.from_file(app_path, default_timeout=10)
+        at_user.user = {
+            "is_logged_in": True,
+            "email": "trader@example.com",
+            "name": "Trader",
+        }
+        at_user.run()
+        assert not at_user.exception
+        assert at_user.sidebar.button(key="nav_nifty50")
+        assert at_user.sidebar.button(key="oidc_logout_btn")
+
+        # Signed-in admin user sees Admin Overview
+        at_admin = AppTest.from_file(app_path, default_timeout=10)
+        at_admin.user = {
+            "is_logged_in": True,
+            "email": "admin@example.com",
+            "name": "Admin",
+        }
+        at_admin.run()
+        assert not at_admin.exception
+        assert at_admin.sidebar.button(key="nav_admin")
