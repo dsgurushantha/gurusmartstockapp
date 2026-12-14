@@ -217,3 +217,90 @@ def test_app_navigates_every_guru_strategy_and_portfolio_page(tmp_path: Path) ->
             assert btn is not None, f"Missing sidebar nav button for {item.key}"
             btn.click().run()
             assert not at.exception, f"Exception rendering {item.key}: {at.exception}"
+
+
+def test_darvas_paired_columns_and_green_zone_low_date_sort(monkeypatch) -> None:
+    from nifty_rsi.guru_ui import _DARVAS_TABLE_COLS
+
+    # Verify paired column adjacency matches user specification
+    idx_cp = _DARVAS_TABLE_COLS.index("current_price")
+    assert _DARVAS_TABLE_COLS[idx_cp : idx_cp + 3] == ["current_price", "prev_close", "pct_change"]
+
+    idx_lo = _DARVAS_TABLE_COLS.index("week52_low")
+    assert _DARVAS_TABLE_COLS[idx_lo : idx_lo + 3] == [
+        "week52_low",
+        "week52_low_date",
+        "pct_above_52w_low",
+    ]
+
+    idx_hi = _DARVAS_TABLE_COLS.index("week52_high")
+    assert _DARVAS_TABLE_COLS[idx_hi : idx_hi + 3] == [
+        "week52_high",
+        "week52_high_date",
+        "pct_from_52w_high",
+    ]
+
+    idx_pwh = _DARVAS_TABLE_COLS.index("prev_week_high")
+    assert _DARVAS_TABLE_COLS[idx_pwh : idx_pwh + 2] == [
+        "prev_week_high",
+        "prev_week_high_date",
+    ]
+
+    # Verify sort order: Green Zone first, then 52W Low Date descending
+    dates = pd.bdate_range("2026-01-01", periods=250)
+    df = pd.DataFrame(
+        {
+            "Open": [100.0] * 250,
+            "High": [105.0] * 250,
+            "Low": [95.0] * 250,
+            "Close": [102.0] * 250,
+            "Volume": [10000.0] * 250,
+        },
+        index=dates,
+    )
+    bundle = {
+        sym: {
+            "df": df,
+            "quote": {"symbol": sym, "close": 102.0, "prev_close": 100.0, "date": str(dates[-1].date())},
+            "actions": [],
+            "week52": None,
+            "company_name": sym,
+            "source": "NSE MCP",
+        }
+        for sym in ("RED_RECENT", "GREEN_OLDER", "GREEN_NEWEST")
+    }
+    official = {
+        "RED_RECENT": {
+            "current_price": 102.0,
+            "prev_close": 100.0,
+            "pct_change": 2.0,
+            "week52_high": 120.0,
+            "week52_high_date": "2026-12-01",
+            "week52_low": 80.0,
+            "week52_low_date": "2026-11-30",
+        },
+        "GREEN_OLDER": {
+            "current_price": 102.0,
+            "prev_close": 100.0,
+            "pct_change": 2.0,
+            "week52_high": 120.0,
+            "week52_high_date": "2026-05-01",
+            "week52_low": 80.0,
+            "week52_low_date": "2026-10-01",
+        },
+        "GREEN_NEWEST": {
+            "current_price": 102.0,
+            "prev_close": 100.0,
+            "pct_change": 2.0,
+            "week52_high": 120.0,
+            "week52_high_date": "2026-05-01",
+            "week52_low": 80.0,
+            "week52_low_date": "2026-11-15",
+        },
+    }
+    monkeypatch.setattr("nifty_rsi.nse_mcp_client.fetch_multi_ohlcv", lambda *_a, **_kw: bundle)
+    monkeypatch.setattr("nifty_rsi.nse_mcp_client.fetch_official_52w", lambda *_a, **_kw: official)
+
+    scanned = run_darvas_scan(["RED_RECENT", "GREEN_OLDER", "GREEN_NEWEST"], ref_date=date(2026, 12, 14))
+    assert [r["symbol"] for r in scanned] == ["GREEN_NEWEST", "GREEN_OLDER", "RED_RECENT"]
+    assert scanned[0]["pct_from_prev_wk_high"] is not None

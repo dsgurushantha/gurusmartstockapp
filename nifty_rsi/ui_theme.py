@@ -507,10 +507,59 @@ def _pct_cell_style(val: object) -> str:
     except (TypeError, ValueError):
         return ""
     if num > 0:
-        return "color: #059669; font-weight: 600;"
+        return "background-color: rgba(16, 185, 129, 0.12); color: #059669; font-weight: 700;"
     if num < 0:
-        return "color: #dc2626; font-weight: 600;"
-    return ""
+        return "background-color: rgba(239, 68, 68, 0.12); color: #dc2626; font-weight: 700;"
+    return "color: #64748b; font-weight: 600;"
+
+
+def _gold_pct_low_style(val: object) -> str:
+    try:
+        float(str(val).replace("%", "").replace("+", "").strip())
+    except (TypeError, ValueError):
+        return ""
+    return "background-color: rgba(250, 204, 21, 0.28); color: #b45309; font-weight: 800;"
+
+
+def _price_highlight_style(val: object) -> str:
+    try:
+        float(str(val))
+    except (TypeError, ValueError):
+        return ""
+    return "background-color: rgba(37, 99, 235, 0.09); color: #1d4ed8; font-weight: 800;"
+
+
+def _low_accent_style(val: object) -> str:
+    s = str(val or "").strip()
+    if not s or s in ("—", "None", "nan", "NaT"):
+        return ""
+    return "color: #059669; font-weight: 700;"
+
+
+def _high_accent_style(val: object) -> str:
+    s = str(val or "").strip()
+    if not s or s in ("—", "None", "nan", "NaT"):
+        return ""
+    return "color: #7c3aed; font-weight: 700;"
+
+
+def _pwh_accent_style(val: object) -> str:
+    s = str(val or "").strip()
+    if not s or s in ("—", "None", "nan", "NaT"):
+        return ""
+    return "color: #0284c7; font-weight: 700;"
+
+
+def _rsi_cell_style(val: object) -> str:
+    try:
+        num = float(str(val))
+    except (TypeError, ValueError):
+        return ""
+    if num <= 30:
+        return "background-color: rgba(16, 185, 129, 0.18); color: #059669; font-weight: 800;"
+    if num >= 70:
+        return "background-color: rgba(239, 68, 68, 0.18); color: #dc2626; font-weight: 800;"
+    return "color: #d97706; font-weight: 700;"
 
 
 def _srtv_cell_style(val: object) -> str:
@@ -519,10 +568,10 @@ def _srtv_cell_style(val: object) -> str:
     except (TypeError, ValueError):
         return ""
     if num < 1.0:
-        return "background-color: rgba(5, 150, 105, 0.16); color: #059669; font-weight: 700;"
+        return "background-color: rgba(5, 150, 105, 0.18); color: #059669; font-weight: 800;"
     if num > 1.20:
-        return "background-color: rgba(220, 38, 38, 0.14); color: #dc2626; font-weight: 700;"
-    return "color: #2563eb; font-weight: 600;"
+        return "background-color: rgba(220, 38, 38, 0.16); color: #dc2626; font-weight: 800;"
+    return "color: #2563eb; font-weight: 700;"
 
 
 def _ltvi_cell_style(val: object) -> str:
@@ -531,14 +580,14 @@ def _ltvi_cell_style(val: object) -> str:
     except (TypeError, ValueError):
         return ""
     if num <= 35:
-        return "background-color: rgba(5, 150, 105, 0.16); color: #059669; font-weight: 700;"
+        return "background-color: rgba(5, 150, 105, 0.18); color: #059669; font-weight: 800;"
     if num >= 100:
-        return "color: #dc2626; font-weight: 600;"
-    return "color: #1d4ed8; font-weight: 600;"
+        return "color: #dc2626; font-weight: 700;"
+    return "color: #1d4ed8; font-weight: 700;"
 
 
 def style_scanner_dataframe(df: pd.DataFrame):
-    """Apply crisp color badges & numeric styling to scanner tables while preserving raw values."""
+    """Apply crisp color badges & numeric illumination to scanner tables while preserving raw values."""
     if df is None or df.empty or len(df) > 600:
         return df
 
@@ -570,14 +619,24 @@ def style_scanner_dataframe(df: pd.DataFrame):
     if signal_cols:
         styler = styler.map(_signal_cell_style, subset=signal_cols)
 
+    gold_low_cols = [
+        c
+        for c in clean_df.columns
+        if c.lower() in {"pct_above_52w_low", "pct_vs_low", "% above 52w low"}
+    ]
+    if gold_low_cols:
+        styler = styler.map(_gold_pct_low_style, subset=gold_low_cols)
+
     pct_cols = [
         c
         for c in clean_df.columns
-        if any(
+        if c not in gold_low_cols
+        and any(
             k in c.lower()
             for k in (
                 "pct_",
                 "change %",
+                "% from",
                 "qtr profit var",
                 "diff_3yr_pct",
                 "diff_5yr_pct",
@@ -587,6 +646,42 @@ def style_scanner_dataframe(df: pd.DataFrame):
     ]
     if pct_cols:
         styler = styler.map(_pct_cell_style, subset=pct_cols)
+
+    price_cols = [
+        c
+        for c in clean_df.columns
+        if c.lower() in {"current_price", "cmp", "current price", "current price (₹)"}
+    ]
+    if price_cols:
+        styler = styler.map(_price_highlight_style, subset=price_cols)
+
+    low_cols = [
+        c
+        for c in clean_df.columns
+        if c.lower() in {"week52_low", "52w low (₹)", "week52_low_date", "52w low date"}
+    ]
+    if low_cols:
+        styler = styler.map(_low_accent_style, subset=low_cols)
+
+    high_cols = [
+        c
+        for c in clean_df.columns
+        if c.lower() in {"week52_high", "52w high (₹)", "week52_high_date", "52w high date"}
+    ]
+    if high_cols:
+        styler = styler.map(_high_accent_style, subset=high_cols)
+
+    pwh_cols = [
+        c
+        for c in clean_df.columns
+        if c.lower() in {"prev_week_high", "prev_week_high_date", "prev_week_high_rounded"}
+    ]
+    if pwh_cols:
+        styler = styler.map(_pwh_accent_style, subset=pwh_cols)
+
+    for rsi_col in ("rsi", "RSI"):
+        if rsi_col in clean_df.columns:
+            styler = styler.map(_rsi_cell_style, subset=[rsi_col])
 
     for srtv_col in ("srtv", "SRTV"):
         if srtv_col in clean_df.columns:

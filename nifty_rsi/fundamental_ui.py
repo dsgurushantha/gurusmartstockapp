@@ -269,14 +269,45 @@ def _stocks_to_dataframe(stock_list: list[StockData]) -> pd.DataFrame:
     rows = []
     for s in stock_list:
         chg = f"{s.price_change_pct:+.2f}%" if s.price_change_pct is not None else "—"
+        cur_px = s.current_price
+        prev_px = (
+            round(cur_px / (1.0 + s.price_change_pct / 100.0), 2)
+            if (cur_px is not None and s.price_change_pct is not None and (1.0 + s.price_change_pct / 100.0) > 0)
+            else None
+        )
+        pct_lo = (
+            round((cur_px - s.low_52w) / s.low_52w * 100.0, 2)
+            if (cur_px is not None and s.low_52w and s.low_52w > 0)
+            else None
+        )
+        pct_hi = (
+            round((cur_px - s.high_52w) / s.high_52w * 100.0, 2)
+            if (cur_px is not None and s.high_52w and s.high_52w > 0)
+            else None
+        )
+        w_lo_dt = s.week52_low_date or "—"
+        w_hi_dt = s.week52_high_date or "—"
+        if s.week52_low_date and s.week52_high_date:
+            zone = "🟢 Green" if str(s.week52_low_date) > str(s.week52_high_date) else "🔴 Red"
+        else:
+            zone = "—"
+        zone_rank = 0 if "Green" in zone else (2 if "Red" in zone else 3)
         rows.append(
             {
+                "_zone_rank": zone_rank,
+                "_ld_sort": pd.to_datetime(s.week52_low_date, errors="coerce"),
                 "Symbol": s.symbol,
                 "Company": s.company_name,
-                "Current Price (₹)": s.current_price,
+                "Current Price (₹)": cur_px,
+                "Prev Close (₹)": prev_px,
                 "Change %": chg,
-                "52W High (₹)": s.high_52w,
                 "52W Low (₹)": s.low_52w,
+                "52W Low Date": w_lo_dt,
+                "% Above 52W Low": pct_lo,
+                "52W High (₹)": s.high_52w,
+                "52W High Date": w_hi_dt,
+                "% From 52W High": pct_hi,
+                "Zone": zone,
                 "Market Cap": s.market_cap or "—",
                 "Book Value (₹)": s.book_value,
                 "ROCE %": s.roce,
@@ -310,7 +341,19 @@ def _stocks_to_dataframe(stock_list: list[StockData]) -> pd.DataFrame:
                 "Error": s.error,
             }
         )
-    return pd.DataFrame(rows)
+    df_out = pd.DataFrame(rows)
+    if not df_out.empty:
+        df_out = (
+            df_out.sort_values(
+                ["_zone_rank", "_ld_sort"],
+                ascending=[True, False],
+                na_position="last",
+                kind="mergesort",
+            )
+            .drop(columns=["_zone_rank", "_ld_sort"])
+            .reset_index(drop=True)
+        )
+    return df_out
 
 
 def _to_excel_bytes(df: pd.DataFrame) -> bytes:
@@ -615,6 +658,17 @@ def render_fundamental_scanner_tab(user: CurrentUser) -> None:
 
         event = st.dataframe(
             style_scanner_dataframe(df_filtered),
+            column_config={
+                "Current Price (₹)": st.column_config.NumberColumn(format="₹%.2f"),
+                "Prev Close (₹)": st.column_config.NumberColumn(format="₹%.2f"),
+                "52W Low (₹)": st.column_config.NumberColumn(format="₹%.2f"),
+                "% Above 52W Low": st.column_config.NumberColumn(format="%+.2f%%"),
+                "52W High (₹)": st.column_config.NumberColumn(format="₹%.2f"),
+                "% From 52W High": st.column_config.NumberColumn(format="%+.2f%%"),
+                "Book Value (₹)": st.column_config.NumberColumn(format="₹%.2f"),
+                "NSPS (₹)": st.column_config.NumberColumn(format="₹%.2f"),
+                "EPS (₹)": st.column_config.NumberColumn(format="₹%.2f"),
+            },
             width="stretch",
             hide_index=True,
             on_select="rerun",

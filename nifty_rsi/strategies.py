@@ -18,6 +18,8 @@ import streamlit as st
 from nifty_rsi import file_parser, nse_client, storage
 from nifty_rsi.auth import CurrentUser
 from nifty_rsi.ui_theme import (
+    _price_highlight_style,
+    _rsi_cell_style,
     render_admin_activity_chart,
     render_portfolio_charts,
     render_rsi_pulse_charts,
@@ -678,7 +680,12 @@ def render_screener_tab(strategy: StrategyConfig, user: CurrentUser) -> None:
         filtered_results = _filter_results(all_results, search_query, signal_filter)
         display_df = _results_to_dataframe(filtered_results)
         render_rsi_pulse_charts(display_df, k)
-        styled_display = display_df.style.map(_style_alert_column, subset=["Alert"])
+        styled_display = (
+            display_df.style
+            .map(_style_alert_column, subset=["Alert"])
+            .map(_rsi_cell_style, subset=["RSI"])
+            .map(_price_highlight_style, subset=["current price"])
+        )
 
         # Reserved container directly on top of the table for NSE Chart, TradingView, Screener.in buttons
         links_slot = st.container()

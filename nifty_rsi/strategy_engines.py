@@ -472,6 +472,41 @@ def zone_text(low_date: Optional[str], high_date: Optional[str]) -> str:
     return GREEN_ZONE_LABEL if str(low_date) > str(high_date) else RED_ZONE_LABEL
 
 
+def _zone_sort_rank(val: Any) -> int:
+    txt = str(val or "").strip().lower()
+    if "green" in txt:
+        return 0
+    if "neutral" in txt or "equilibrium" in txt:
+        return 1
+    if "red" in txt:
+        return 2
+    return 3
+
+
+def _date_desc_sort_key(val: Any) -> tuple[int, int]:
+    """Return (missing_flag, -ordinal) so valid ISO dates sort descending, missing last."""
+    s = str(val or "").strip()[:10]
+    if not s or s in ("—", "None", "NaT"):
+        return (1, 0)
+    try:
+        return (0, -date.fromisoformat(s).toordinal())
+    except ValueError:
+        return (1, 0)
+
+
+def sort_by_zone_and_low_date(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Sort rows ascending by Green Zone first, then by 52W Low Date descending."""
+    return sorted(
+        rows,
+        key=lambda r: (
+            1 if r.get("error") else 0,
+            _zone_sort_rank(r.get("zone") or r.get("gtt_output")),
+            _date_desc_sort_key(r.get("week52_low_date")),
+            str(r.get("symbol") or ""),
+        ),
+    )
+
+
 def derive_etf_shop(rec: Dict[str, Any]) -> Dict[str, Any]:
     cmp_, d20, d124 = _num(rec.get("cmp")), _num(rec.get("dma20")), _num(rec.get("dma124"))
     hi, lo = _num(rec.get("week52_high")), _num(rec.get("week52_low"))
@@ -481,6 +516,7 @@ def derive_etf_shop(rec: Dict[str, Any]) -> Dict[str, Any]:
         "srtv": None,
         "cmp_minus_low": None,
         "pct_vs_low": None,
+        "pct_from_high": None,
         "gtt_output": "—",
     }
     if cmp_ and d20:
@@ -491,6 +527,8 @@ def derive_etf_shop(rec: Dict[str, Any]) -> Dict[str, Any]:
     if cmp_ and lo and lo > 0:
         out["cmp_minus_low"] = round(cmp_ - lo, 2)
         out["pct_vs_low"] = round((cmp_ - lo) / lo * 100, 2)
+    if cmp_ and hi and hi > 0:
+        out["pct_from_high"] = round((cmp_ - hi) / hi * 100, 2)
     if hi and lo:
         out["gtt_output"] = zone_text(rec.get("week52_low_date"), rec.get("week52_high_date"))
     return out
@@ -613,31 +651,33 @@ def run_darvas_scan(
         breakout = bool(pwh is not None and cur_px >= pwh)
         pct_from_hi = round((cur_px - w52_hi) / w52_hi * 100, 2) if w52_hi else None
         pct_above_lo = round((cur_px - w52_lo) / w52_lo * 100, 2) if w52_lo else None
+        pct_from_pwh = round((cur_px - pwh) / pwh * 100, 2) if (pwh and pwh > 0) else None
 
         rows.append(
             {
                 "symbol": sym,
                 "company_name": names[sym],
-                "ref_date": actual_date,
                 "current_price": round(cur_px, 2),
                 "prev_close": round(prev_px, 2) if prev_px else None,
                 "pct_change": pct_chg,
                 "week52_low": w52_lo,
                 "week52_low_date": w52_lo_dt,
+                "pct_above_52w_low": pct_above_lo,
                 "week52_high": w52_hi,
                 "week52_high_date": w52_hi_dt,
+                "pct_from_52w_high": pct_from_hi,
                 "zone": zone,
                 "prev_week_high": pwh,
                 "prev_week_high_date": pwh_dt,
+                "pct_from_prev_wk_high": pct_from_pwh,
                 "prev_week_high_rounded": pwh_ceil,
                 "breakout": breakout,
-                "pct_from_52w_high": pct_from_hi,
-                "pct_above_52w_low": pct_above_lo,
+                "ref_date": actual_date,
                 "w52_source": w_src,
                 "error": None,
             }
         )
-    return rows
+    return sort_by_zone_and_low_date(rows)
 
 
 def run_reit_invit_scan(
@@ -703,6 +743,9 @@ def run_reit_invit_scan(
         zone = "GREEN" if (w52_lo_dt and w52_hi_dt and str(w52_lo_dt) > str(w52_hi_dt)) else (
             "RED" if (w52_lo_dt and w52_hi_dt) else "N/A"
         )
+        pct_from_hi = round((cur_px - w52_hi) / w52_hi * 100, 2) if (cur_px and w52_hi) else None
+        pct_above_lo = round((cur_px - w52_lo) / w52_lo * 100, 2) if (cur_px and w52_lo) else None
+        pct_from_pwh = round((cur_px - pwh) / pwh * 100, 2) if (cur_px and pwh and pwh > 0) else None
         rows.append(
             {
                 "symbol": sym,
@@ -713,17 +756,22 @@ def run_reit_invit_scan(
                 "pct_change": pct_chg,
                 "week52_low": w52_lo,
                 "week52_low_date": w52_lo_dt,
+                "pct_above_52w_low": pct_above_lo,
                 "week52_high": w52_hi,
                 "week52_high_date": w52_hi_dt,
-                "ref_date": trade_dt,
+                "pct_from_52w_high": pct_from_hi,
                 "zone": zone,
                 "prev_week_high": pwh,
                 "prev_week_high_date": pwh_dt,
-                "source": "NSE Quote API (REIT/InvIT)" if off else "NSE History",
+                "pct_from_prev_wk_high": pct_from_pwh,
+                "prev_week_high_rounded": math.ceil(pwh) if pwh else None,
+                "breakout": bool(cur_px is not None and pwh is not None and cur_px >= pwh),
+                "ref_date": trade_dt,
+                "w52_source": "NSE Quote API (REIT/InvIT)" if off else "NSE History",
                 "error": None,
             }
         )
-    return rows
+    return sort_by_zone_and_low_date(rows)
 
 
 def run_etf_dma_scan(
@@ -841,7 +889,7 @@ def run_etf_shop_scan(
         if not item:
             out.append({"symbol": sym, "underlying": names[sym], "error": "No NSE data"})
             continue
-        df, cur_px, _ = _overlay_quote(item["df"], item.get("quote"), rd)
+        df, cur_px, prev_px = _overlay_quote(item["df"], item.get("quote"), rd)
         if df.empty or cur_px is None:
             out.append({"symbol": sym, "underlying": names[sym], "error": "No trading bars"})
             continue
@@ -859,11 +907,14 @@ def run_etf_shop_scan(
             w_hi_dt = win_df["High"].idxmax().date().isoformat()
             w_lo_dt = win_df["Low"].idxmin().date().isoformat()
 
+        pct_chg = round((cur_px - prev_px) / prev_px * 100, 2) if prev_px and prev_px > 0 else None
         rec = {
             "symbol": sym,
             "underlying": names[sym],
             "ref_date": df.index[-1].date().isoformat(),
             "cmp": round(cur_px, 2),
+            "prev_close": round(prev_px, 2) if prev_px else None,
+            "pct_change": pct_chg,
             "dma20": dma20,
             "dma124": dma124,
             "week52_high": w_hi,
@@ -875,7 +926,7 @@ def run_etf_shop_scan(
         }
         rec.update(derive_etf_shop(rec))
         out.append(rec)
-    return out
+    return sort_by_zone_and_low_date(out)
 
 
 def run_bullish_candle_scan(

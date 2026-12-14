@@ -50,11 +50,99 @@ from nifty_rsi.strategy_engines import (
     run_rsi_screener_scan,
     run_smc_scan,
     run_turtle_scan,
+    sort_by_zone_and_low_date,
     tension_free_plan,
     today_ist,
     top_etf_shop_lists,
     units_for,
 )
+
+_DARVAS_TABLE_COLS: list[str] = [
+    "#",
+    "symbol",
+    "company_name",
+    "current_price",
+    "prev_close",
+    "pct_change",
+    "week52_low",
+    "week52_low_date",
+    "pct_above_52w_low",
+    "week52_high",
+    "week52_high_date",
+    "pct_from_52w_high",
+    "zone",
+    "prev_week_high",
+    "prev_week_high_date",
+    "pct_from_prev_wk_high",
+    "prev_week_high_rounded",
+    "breakout",
+    "ref_date",
+    "w52_source",
+]
+
+_ETF_SHOP_TABLE_COLS: list[str] = [
+    "#",
+    "symbol",
+    "underlying",
+    "cmp",
+    "prev_close",
+    "pct_change",
+    "week52_low",
+    "week52_low_date",
+    "pct_vs_low",
+    "week52_high",
+    "week52_high_date",
+    "pct_from_high",
+    "gtt_output",
+    "dma20",
+    "cmp_minus_dma20",
+    "pct_vs_dma20",
+    "dma124",
+    "srtv",
+    "cmp_minus_low",
+    "ref_date",
+    "source",
+]
+
+
+def _build_strategy_col_config(df: pd.DataFrame) -> dict[str, Any]:
+    """Return illuminated, human-labeled column_config preserving dataframe column keys."""
+    labels = {
+        "#": st.column_config.NumberColumn("#", format="%d", width="small"),
+        "symbol": st.column_config.TextColumn("Symbol", width="small"),
+        "company_name": st.column_config.TextColumn("Company", width="medium"),
+        "underlying": st.column_config.TextColumn("Underlying Asset", width="medium"),
+        "current_price": st.column_config.NumberColumn("Current Price (₹)", format="₹%.2f"),
+        "cmp": st.column_config.NumberColumn("CMP (₹)", format="₹%.2f"),
+        "prev_close": st.column_config.NumberColumn("Prev Close (₹)", format="₹%.2f"),
+        "pct_change": st.column_config.NumberColumn("Change %", format="%+.2f%%"),
+        "pct_prev_close_change": st.column_config.NumberColumn("Change %", format="%+.2f%%"),
+        "week52_low": st.column_config.NumberColumn("52W Low (₹)", format="₹%.2f"),
+        "week52_low_date": st.column_config.TextColumn("52W Low Date", width="small"),
+        "pct_above_52w_low": st.column_config.NumberColumn("% Above 52W Low", format="%+.2f%%"),
+        "pct_vs_low": st.column_config.NumberColumn("% Above 52W Low", format="%+.2f%%"),
+        "week52_high": st.column_config.NumberColumn("52W High (₹)", format="₹%.2f"),
+        "week52_high_date": st.column_config.TextColumn("52W High Date", width="small"),
+        "pct_from_52w_high": st.column_config.NumberColumn("% From 52W High", format="%+.2f%%"),
+        "pct_from_high": st.column_config.NumberColumn("% From 52W High", format="%+.2f%%"),
+        "zone": st.column_config.TextColumn("Zone", width="small"),
+        "gtt_output": st.column_config.TextColumn("Zone", width="medium"),
+        "prev_week_high": st.column_config.NumberColumn("Prev Wk High (₹)", format="₹%.2f"),
+        "prev_week_high_date": st.column_config.TextColumn("Prev Wk High Date", width="small"),
+        "pct_from_prev_wk_high": st.column_config.NumberColumn("% vs Prev Wk High", format="%+.2f%%"),
+        "prev_week_high_rounded": st.column_config.NumberColumn("Prev Wk High ₹↑", format="₹%.0f"),
+        "breakout": st.column_config.CheckboxColumn("Breakout"),
+        "dma20": st.column_config.NumberColumn("20 DMA (₹)", format="₹%.2f"),
+        "cmp_minus_dma20": st.column_config.NumberColumn("CMP - 20 DMA", format="₹%+.2f"),
+        "pct_vs_dma20": st.column_config.NumberColumn("% vs 20 DMA", format="%+.2f%%"),
+        "dma124": st.column_config.NumberColumn("124 DMA (₹)", format="₹%.2f"),
+        "srtv": st.column_config.NumberColumn("SRTV", format="%.4f"),
+        "cmp_minus_low": st.column_config.NumberColumn("CMP - 52W Low", format="₹%+.2f"),
+        "ref_date": st.column_config.TextColumn("Trading Day", width="small"),
+        "w52_source": st.column_config.TextColumn("Source", width="small"),
+        "source": st.column_config.TextColumn("Source", width="small"),
+    }
+    return {col: cfg for col, cfg in labels.items() if col in df.columns}
 
 
 @dataclass(frozen=True)
@@ -538,10 +626,22 @@ def _render_generic_scanner(
             else results
         )
 
+    if any(
+        any(k in r for k in ("zone", "gtt_output", "week52_low_date"))
+        for r in display_rows
+        if isinstance(r, dict)
+    ):
+        display_rows = sort_by_zone_and_low_date(display_rows)
+
     df = pd.DataFrame(display_rows)
     if df.empty:
         st.info("No rows match the current filter.")
     else:
+        if "#" in (columns_order or []) and "#" not in df.columns:
+            df.insert(0, "#", range(1, len(df) + 1))
+        elif "#" in df.columns:
+            df["#"] = range(1, len(df) + 1)
+
         if columns_order:
             cols = [c for c in columns_order if c in df.columns]
             extra = [c for c in df.columns if c not in cols and c != "error"]
@@ -559,6 +659,7 @@ def _render_generic_scanner(
 
         evt = st.dataframe(
             style_scanner_dataframe(df_show),
+            column_config=_build_strategy_col_config(df_show),
             width="stretch",
             hide_index=True,
             on_select="rerun",
@@ -754,7 +855,7 @@ def render_magic_box_page(user: CurrentUser) -> None:
                 run_darvas_scan,
                 preset="nifty50",
                 preset_label="Load NIFTY50",
-                columns_order=darvas_cols,
+                columns_order=_DARVAS_TABLE_COLS,
             )
     with tabs[1]:
         if tabs[1].open:
@@ -775,6 +876,7 @@ def render_magic_box_page(user: CurrentUser) -> None:
                 run_reit_invit_scan,
                 preset="reits_invits",
                 preset_label="Load All REITs/InvITs",
+                columns_order=_DARVAS_TABLE_COLS,
             )
     with tabs[3]:
         if tabs[3].open:
@@ -790,7 +892,7 @@ def render_magic_box_page(user: CurrentUser) -> None:
                 run_darvas_scan,
                 preset="niftynext50",
                 preset_label="Load NIFTYNEXT50",
-                columns_order=darvas_cols,
+                columns_order=_DARVAS_TABLE_COLS,
             )
     with tabs[5]:
         if tabs[5].open:
@@ -814,6 +916,7 @@ def render_magic_box_page(user: CurrentUser) -> None:
                 run_reit_invit_scan,
                 preset="reits_invits",
                 preset_label="Load Reference Universe",
+                columns_order=_DARVAS_TABLE_COLS,
             )
 
 
@@ -830,18 +933,6 @@ def render_peace_of_mind_page(user: CurrentUser) -> None:
         key="tabs_khazana",
         on_change="rerun",
     )
-    cols = [
-        "symbol",
-        "company_name",
-        "current_price",
-        "pct_change",
-        "zone",
-        "prev_week_high",
-        "breakout",
-        "week52_high",
-        "week52_low",
-        "ref_date",
-    ]
     specs = [
         (0, 1, "khazana", "GURU POM NIFTY50", "khazana_equity", "nifty50", "Load NIFTY50", "nifty50_stocks.csv"),
         (2, 3, "pom_banknifty", "GURU POM BANKNIFTY", "pom_banknifty_equity", "banknifty", "Load BANKNIFTY", "nifty50_stocks.csv"),
@@ -857,7 +948,7 @@ def render_peace_of_mind_page(user: CurrentUser) -> None:
                     run_darvas_scan,
                     preset=preset,
                     preset_label=plabel,
-                    columns_order=cols,
+                    columns_order=_DARVAS_TABLE_COLS,
                 )
         with tabs[t_hold]:
             if tabs[t_hold].open:
@@ -1165,6 +1256,7 @@ def render_etf_shop_page(user: CurrentUser) -> None:
                 run_etf_shop_scan,
                 preset="etf_shop",
                 preset_label="Load 30 ETFs",
+                columns_order=_ETF_SHOP_TABLE_COLS,
                 post_results_fn=_shop_post,
             )
     with tab_hold:
