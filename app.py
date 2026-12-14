@@ -1,0 +1,67 @@
+"""Streamlit entry point with authentication, Current Strategies nav, and Admin panel."""
+
+from __future__ import annotations
+
+import streamlit as st
+
+from nifty_rsi.auth import require_user
+from nifty_rsi.strategies import (
+    STRATEGIES,
+    STRATEGY_BY_KEY,
+    render_admin_page,
+    render_strategy_page,
+)
+
+st.set_page_config(
+    page_title="RSI & EMA Tracker",
+    page_icon=":material/candlestick_chart:",
+    layout="wide",
+)
+
+current_user = require_user()
+
+if "active_view" not in st.session_state:
+    st.session_state.active_view = STRATEGIES[0].key
+
+with st.sidebar:
+    with st.expander("Current Strategies", expanded=True):
+        with st.expander("RSI & EMA tracker", expanded=True):
+            for strategy in STRATEGIES:
+                is_active = st.session_state.active_view == strategy.key
+                if st.button(
+                    strategy.title,
+                    key=f"nav_{strategy.key}",
+                    icon=":material/candlestick_chart:",
+                    type="primary" if is_active else "secondary",
+                    width="stretch",
+                ):
+                    if not is_active:
+                        st.session_state.active_view = strategy.key
+                        st.rerun()
+
+    if current_user.is_admin:
+        is_admin_view = st.session_state.active_view == "admin"
+        if st.button(
+            "Admin Overview",
+            key="nav_admin",
+            icon=":material/admin_panel_settings:",
+            type="primary" if is_admin_view else "secondary",
+            width="stretch",
+        ):
+            if not is_admin_view:
+                st.session_state.active_view = "admin"
+                st.rerun()
+
+    if current_user.oidc_enabled:
+        st.divider()
+        st.caption(f"Signed in as **{current_user.display_name}**")
+        if st.button("Log out", key="oidc_logout_btn", icon=":material/logout:", width="stretch"):
+            st.logout()
+
+if st.session_state.active_view == "admin" and current_user.is_admin:
+    render_admin_page(current_user)
+else:
+    active_strategy = STRATEGY_BY_KEY.get(
+        st.session_state.active_view, STRATEGIES[0]
+    )
+    render_strategy_page(active_strategy, current_user)
