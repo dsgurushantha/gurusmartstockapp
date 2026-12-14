@@ -7,6 +7,7 @@ import streamlit as st
 from nifty_rsi.auth import require_user
 from nifty_rsi.fundamental_ui import FUNDAMENTAL_STRATEGY, render_fundamental_page
 from nifty_rsi.guru_ui import GURU_NAV_ITEMS, GURU_PAGE_RENDERERS
+from nifty_rsi import storage
 from nifty_rsi.strategies import (
     STRATEGIES,
     STRATEGY_BY_KEY,
@@ -20,6 +21,14 @@ st.set_page_config(
     layout="wide",
 )
 
+
+@st.cache_resource(show_spinner=False)
+def _warm_db() -> bool:
+    storage.init_db()
+    return True
+
+
+_warm_db()
 current_user = require_user()
 
 if "active_view" not in st.session_state:

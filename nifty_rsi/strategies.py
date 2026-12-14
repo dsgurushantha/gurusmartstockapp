@@ -261,11 +261,9 @@ def _ensure_strategy_state(
     )
     state_key = f"{user.user_id}::{strategy.key}"
     if state_key not in state_map:
-        with st.spinner(f"Loading {strategy.title}..."):
-            watchlist = storage.load_watchlist(strategy.title, user_id=user.user_id)
-            snapshot = storage.load_latest_snapshot(
-                profile=strategy.title, user_id=user.user_id
-            )
+        watchlist, snapshot = storage.load_strategy_bootstrap(
+            strategy.title, user_id=user.user_id
+        )
 
         results: list[nse_client.StockQuoteResult] = []
         parsed: list[file_parser.StockInput] = []

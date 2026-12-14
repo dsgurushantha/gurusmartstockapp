@@ -159,6 +159,8 @@ def _build_stock_data(
         market_cap_cr=mcap,
         high_52w=high_52w,
         low_52w=low_52w,
+        week52_high_date=official_quote.get("week52_high_date"),
+        week52_low_date=official_quote.get("week52_low_date"),
         book_value=bv,
         face_value=face_value,
         nsps=nsps,
@@ -202,21 +204,34 @@ class FundamentalAggregator:
     def fetch_batch(
         self,
         symbols: Iterable[str],
-        max_workers: int = 5,
+        max_workers: int = 10,
         progress_callback: Callable[[int, int, StockData], None] | None = None,
     ) -> list[StockData]:
-        """Fetch fundamentals (Screener.in) + live/latest prices & 52W H/L (NSE MCP & NSE Quote)."""
+        """Fetch fundamentals (Screener.in) + live NSE MCP & Quote API concurrently."""
         syms = list(dict.fromkeys(str(s).strip().upper() for s in symbols if str(s).strip()))
         total = len(syms)
         if total == 0:
             return []
 
-        # Fetch official NSE quotes & 52-week stats upfront in bulk
         mcp_quotes: dict[str, dict] = {}
         official_quotes: dict[str, dict] = {}
-        with ThreadPoolExecutor(max_workers=2) as nse_ex:
+        screener_map: dict[str, dict] = {}
+
+        # Run NSE MCP, NSE Quote API, and Screener.in scraper pool concurrently.
+        with ThreadPoolExecutor(max_workers=2) as nse_ex, ThreadPoolExecutor(
+            max_workers=min(max_workers, total)
+        ) as sc_ex:
             fut_mcp = nse_ex.submit(nse_mcp_client.fetch_last_session_quotes, syms)
-            fut_off = nse_ex.submit(nse_mcp_client.fetch_official_52w, syms, 6, (0, 1))
+            fut_off = nse_ex.submit(nse_mcp_client.fetch_official_52w, syms, 12, (0, 1))
+            fut_to_sym = {
+                sc_ex.submit(self._scraper.fetch_company_data, sym): sym for sym in syms
+            }
+            for fut in as_completed(fut_to_sym):
+                sym = fut_to_sym[fut]
+                try:
+                    screener_map[sym] = fut.result() or {}
+                except Exception as exc:
+                    screener_map[sym] = {"_error": str(exc)}
             try:
                 mcp_quotes = fut_mcp.result() or {}
             except Exception:
@@ -226,41 +241,29 @@ class FundamentalAggregator:
             except Exception:
                 official_quotes = {}
 
-        results: list[StockData | None] = [None] * total
-        completed = 0
+        results: list[StockData] = []
+        for idx, sym in enumerate(syms, start=1):
+            sc = screener_map.get(sym)
+            if isinstance(sc, dict) and "_error" in sc:
+                stock_data = StockData(
+                    symbol=sym,
+                    company_name=sym,
+                    error=str(sc["_error"]),
+                    data_source="error",
+                    fetched_at=datetime.now(_IST),
+                )
+            else:
+                stock_data = _build_stock_data(
+                    sym,
+                    sc or None,
+                    mcp_quotes.get(sym),
+                    official_quotes.get(sym),
+                )
+            results.append(stock_data)
+            if progress_callback is not None:
+                progress_callback(idx, total, stock_data)
 
-        with ThreadPoolExecutor(max_workers=min(max_workers, total)) as ex:
-            fut_to_idx = {
-                ex.submit(self._scraper.fetch_company_data, sym): idx
-                for idx, sym in enumerate(syms)
-            }
-            for fut in as_completed(fut_to_idx):
-                idx = fut_to_idx[fut]
-                sym = syms[idx]
-                try:
-                    sc = fut.result()
-                except Exception as exc:
-                    sc = None
-                    stock_data = StockData(
-                        symbol=sym,
-                        company_name=sym,
-                        error=str(exc),
-                        data_source="error",
-                        fetched_at=datetime.now(_IST),
-                    )
-                else:
-                    stock_data = _build_stock_data(
-                        sym,
-                        sc,
-                        mcp_quotes.get(sym),
-                        official_quotes.get(sym),
-                    )
-                results[idx] = stock_data
-                completed += 1
-                if progress_callback is not None:
-                    progress_callback(completed, total, stock_data)
-
-        return [r for r in results if r is not None]
+        return results
 
     def fetch_stock(self, symbol: str) -> StockData:
         """Fetch a single symbol's combined fundamental + NSE record."""

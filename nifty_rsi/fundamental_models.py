@@ -22,6 +22,8 @@ class StockData(BaseModel):
     market_cap_cr: Optional[float] = None
     high_52w: Optional[float] = None
     low_52w: Optional[float] = None
+    week52_high_date: Optional[str] = None
+    week52_low_date: Optional[str] = None
 
     # Per-share
     book_value: Optional[float] = None

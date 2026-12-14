@@ -537,6 +537,22 @@ def _resolve_names_bulk(
 # ── NSE-Only Strategy Batch Runners ──────────────────────────────────────────────────────────
 
 
+def _fetch_ohlcv_and_official_parallel(
+    syms: List[str],
+    rd: date,
+    days: int = 420,
+    reit: bool = False,
+) -> tuple[Dict[str, dict], Dict[str, dict]]:
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        fut_ohlcv = ex.submit(nse_mcp_client.fetch_multi_ohlcv, syms, rd, days)
+        fut_off = (
+            ex.submit(nse_mcp_client.fetch_official_52w_reit, syms, 6, (0, 1))
+            if reit
+            else ex.submit(nse_mcp_client.fetch_official_52w, syms, 12, (0, 1))
+        )
+        return fut_ohlcv.result() or {}, fut_off.result() or {}
+
+
 def run_darvas_scan(
     symbols: Iterable[str],
     ref_date: Optional[date] = None,
@@ -549,8 +565,7 @@ def run_darvas_scan(
     rd = ref_date or today_ist()
     mon, fri = scan_week_bounds(rd, today_ist())
 
-    ohlcv = nse_mcp_client.fetch_multi_ohlcv(syms, end=rd, days=420)
-    official = nse_mcp_client.fetch_official_52w(syms, workers=6, pauses=(0, 1))
+    ohlcv, official = _fetch_ohlcv_and_official_parallel(syms, rd, days=420)
     names = _resolve_names_bulk(syms, name_hints, official, ohlcv)
 
     rows: List[Dict[str, Any]] = []
@@ -642,9 +657,7 @@ def run_reit_invit_scan(
     rd = ref_date or today_ist()
     mon, fri = scan_week_bounds(rd, today_ist())
 
-    official = nse_mcp_client.fetch_official_52w_reit(syms, workers=4, pauses=(0, 1))
-    # Fallback to equity series or MCP history for prev-week high / thin series
-    ohlcv = nse_mcp_client.fetch_multi_ohlcv(syms, end=rd, days=120)
+    ohlcv, official = _fetch_ohlcv_and_official_parallel(syms, rd, days=120, reit=True)
     rows: List[Dict[str, Any]] = []
     for sym in syms:
         off = official.get(sym) or {}
@@ -818,8 +831,7 @@ def run_etf_shop_scan(
     if not syms:
         return []
     rd = ref_date or today_ist()
-    ohlcv = nse_mcp_client.fetch_multi_ohlcv(syms, end=rd, days=420)
-    official = nse_mcp_client.fetch_official_52w(syms, workers=6, pauses=(0, 1))
+    ohlcv, official = _fetch_ohlcv_and_official_parallel(syms, rd, days=420)
     names = _resolve_names_bulk(syms, ETF_UNDERLYING_MAP, official, ohlcv)
 
     out: List[Dict[str, Any]] = []
@@ -1299,8 +1311,7 @@ def run_turtle_scan(
     if not syms:
         return []
     rd = ref_date or today_ist()
-    ohlcv = nse_mcp_client.fetch_multi_ohlcv(syms, end=rd, days=420)
-    official = nse_mcp_client.fetch_official_52w(syms, workers=6, pauses=(0, 1))
+    ohlcv, official = _fetch_ohlcv_and_official_parallel(syms, rd, days=420)
     names = _resolve_names_bulk(syms, name_hints, official, ohlcv)
 
     rows: List[Dict[str, Any]] = []
@@ -1485,7 +1496,7 @@ def run_ltha_scan(
     if username and password:
         scraper._ensure_session(username=username, password=password)
     aggregator = FundamentalAggregator(scraper=scraper)
-    stock_list = aggregator.fetch_batch(syms, max_workers=6)
+    stock_list = aggregator.fetch_batch(syms, max_workers=10)
 
     records: List[Dict[str, Any]] = []
     for idx, sd in enumerate(stock_list, start=1):
@@ -1528,6 +1539,11 @@ def run_ltha_scan(
                 "qtr_profit_var": sd.qtr_profit_var,
                 "high_52w": sd.high_52w,
                 "low_52w": sd.low_52w,
+                "zone": (
+                    "🟢 Green"
+                    if (sd.week52_low_date and sd.week52_high_date and sd.week52_low_date > sd.week52_high_date)
+                    else ("🔴 Red" if (sd.week52_low_date and sd.week52_high_date) else None)
+                ),
                 "ref_date": sd.data_as_of,
                 "data_source": sd.data_source,
                 "error": sd.error,
@@ -1536,9 +1552,11 @@ def run_ltha_scan(
 
     records.sort(key=lambda r: (r.get("ltvi") is None, r.get("ltvi") or 999999.0))
     if enrich_top20 and records:
-        top20_syms = [r["symbol"] for r in records[:20] if not r.get("error")]
-        if top20_syms:
-            off = nse_mcp_client.fetch_official_52w(top20_syms, workers=6, pauses=(0, 1))
+        need_enrich = [
+            r["symbol"] for r in records[:20] if not r.get("error") and not r.get("zone")
+        ]
+        if need_enrich:
+            off = nse_mcp_client.fetch_official_52w(need_enrich, workers=12, pauses=(0, 1))
             for rec in records[:20]:
                 o = off.get(rec["symbol"])
                 if o:

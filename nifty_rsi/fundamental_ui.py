@@ -56,9 +56,8 @@ def _build_fundamental_links(symbol: str) -> dict[str, str]:
 def _ensure_fundamental_state(user: CurrentUser) -> dict[str, object]:
     root = st.session_state.setdefault("fundamental_scanner_state", {})
     if user.user_id not in root:
-        watchlist = storage.load_watchlist(FUNDAMENTAL_STRATEGY.title, user_id=user.user_id)
-        latest = storage.load_latest_fundamental_scan(
-            strategy=FUNDAMENTAL_STRATEGY.title, user_id=user.user_id
+        watchlist, latest = storage.load_guru_bootstrap(
+            FUNDAMENTAL_STRATEGY.title, user_id=user.user_id
         )
 
         parsed_stocks: list[file_parser.StockInput] = []
@@ -656,9 +655,13 @@ def render_fundamental_page(user: CurrentUser) -> None:
     """Render Fundamental Scanner and its parallel Holdings tab."""
     st.title(FUNDAMENTAL_STRATEGY.title, anchor=False)
     tab_scanner, tab_holdings = st.tabs(
-        [FUNDAMENTAL_STRATEGY.title, FUNDAMENTAL_STRATEGY.holdings_title]
+        [FUNDAMENTAL_STRATEGY.title, FUNDAMENTAL_STRATEGY.holdings_title],
+        key="tabs_fundamental_page",
+        on_change="rerun",
     )
     with tab_scanner:
-        render_fundamental_scanner_tab(user)
+        if tab_scanner.open:
+            render_fundamental_scanner_tab(user)
     with tab_holdings:
-        render_holdings_tab(FUNDAMENTAL_STRATEGY, user)
+        if tab_holdings.open:
+            render_holdings_tab(FUNDAMENTAL_STRATEGY, user)

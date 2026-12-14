@@ -42,7 +42,7 @@ _MCP_LOCK = threading.Lock()  # NSE MCP server rejects overlapping sessions from
 
 _IST = timezone(timedelta(hours=5, minutes=30))
 _BULK_CHUNK = 50
-_CONCURRENCY = 5
+_CONCURRENCY = 10
 _TIMEOUT_S = 240.0
 
 _BASES = ("www.nseindia.in", "www.nseindia.com")
@@ -195,34 +195,54 @@ async def _history_for_symbol(session, sem, sym: str, end: date, since: date, ma
     async with sem:
         rows: List[dict] = []
         cur_end = end.isoformat()
-        for n in range(max_chunks):
+
+        async def _first_chunk():
+            return await _call(
+                session, "get_stock_history", {"symbol": sym, "months": 3, "endDate": cur_end}
+            )
+
+        async def _corp_actions():
+            try:
+                ca = await _call(
+                    session,
+                    "get_corporate_actions",
+                    {"symbol": sym, "fromDate": since.isoformat(), "toDate": end.isoformat()},
+                )
+                return parse_actions(ca.get("actions"))
+            except Exception as exc:
+                _note(exc)
+                return []
+
+        first_res, actions = await asyncio.gather(
+            _first_chunk(),
+            _corp_actions(),
+            return_exceptions=True,
+        )
+        if isinstance(first_res, BaseException):
+            _note(first_res)
+            return sym, None, []
+        if isinstance(actions, BaseException):
+            actions = []
+
+        data = first_res.get("data") or []
+        rows.extend(data)
+        earliest = min((str(r.get("date")) for r in data), default=None)
+        nxt = first_res.get("next_end_date")
+        cur_end = nxt or ""
+
+        for _ in range(1, max_chunks):
+            if not cur_end or not earliest or earliest <= since.isoformat():
+                break
             try:
                 h = await _call(
                     session, "get_stock_history", {"symbol": sym, "months": 3, "endDate": cur_end}
                 )
-            except Exception as exc:
-                if n == 0:
-                    _note(exc)
-                    return sym, None, []
+            except Exception:
                 break
             data = h.get("data") or []
             rows.extend(data)
             earliest = min((str(r.get("date")) for r in data), default=None)
-            nxt = h.get("next_end_date")
-            if not nxt or not earliest or earliest <= since.isoformat():
-                break
-            cur_end = nxt
-
-        actions: list = []
-        try:
-            ca = await _call(
-                session,
-                "get_corporate_actions",
-                {"symbol": sym, "fromDate": since.isoformat(), "toDate": end.isoformat()},
-            )
-            actions = parse_actions(ca.get("actions"))
-        except Exception as exc:
-            _note(exc)
+            cur_end = h.get("next_end_date") or ""
 
         if actions:
             adj = []
@@ -368,6 +388,10 @@ def fetch_technical_bundle(
 # ── Official NSE Quote API (52-week high/low, live price, company name) ─────────────────────
 
 
+_quote_lock = threading.Lock()
+_WARMED_COOKIES: Dict[str, dict] = {}
+
+
 def _quote_session(base: str) -> cffi_requests.Session:
     cache = getattr(_quote_local, "sessions", None)
     if cache is None:
@@ -375,10 +399,22 @@ def _quote_session(base: str) -> cffi_requests.Session:
     s = cache.get(base)
     if s is None:
         s = cffi_requests.Session(impersonate="chrome")
-        try:
-            s.get(f"https://{base}", headers=_QUOTE_HDR, timeout=6)
-        except Exception:
-            pass
+        cookies = _WARMED_COOKIES.get(base)
+        if cookies is None:
+            with _quote_lock:
+                cookies = _WARMED_COOKIES.get(base)
+                if cookies is None:
+                    try:
+                        s.get(f"https://{base}", headers=_QUOTE_HDR, timeout=6)
+                        cookies = dict(s.cookies.get_dict())
+                    except Exception:
+                        cookies = {}
+                    _WARMED_COOKIES[base] = cookies
+        if cookies:
+            try:
+                s.cookies.update(cookies)
+            except Exception:
+                pass
         cache[base] = s
     return s
 
@@ -430,8 +466,8 @@ def fetch_one_official_quote(symbol: str, series_list=None) -> Optional[dict]:
 
 def fetch_official_52w(
     symbols: Iterable[str],
-    workers: int = 6,
-    pauses: tuple[int, ...] = (0, 2),
+    workers: int = 12,
+    pauses: tuple[int, ...] = (0, 1),
 ) -> Dict[str, dict]:
     """{SYMBOL: official NSE quote dict} for every symbol NSE could answer. Never raises."""
     syms = list(dict.fromkeys(str(s).strip().upper() for s in symbols if s))
@@ -624,18 +660,19 @@ def fetch_multi_ohlcv(
     symbols: Iterable[str],
     end: Optional[date] = None,
     days: int = 460,
-    max_workers: int = 8,
+    max_workers: int = 12,
 ) -> Dict[str, dict]:
     """Fetch official NSE OHLCV history + quote + company names for any strategy lookback.
 
-    Uses official NSE MCP first for <=500 calendar days, and NSE Charting API (corporate-action
-    adjusted) for multi-year lookbacks or MCP fallback. Never uses Yahoo Finance.
+    Uses official NSE MCP first for <=500 calendar days, and NSE Charting API + MCP quotes
+    in parallel for multi-year lookbacks or MCP fallback. Never uses Yahoo Finance.
     """
     syms = list(dict.fromkeys(str(s).strip().upper() for s in symbols if str(s).strip()))
     if not syms:
         return {}
     end = end or today_ist()
     out: Dict[str, dict] = {}
+    quotes_cache: Dict[str, dict] = {}
 
     if days <= 500:
         bundle = fetch_technical_bundle(syms, end=end, days=days)
@@ -650,18 +687,23 @@ def fetch_multi_ohlcv(
             }
         missing = [s for s in syms if s not in out]
     else:
-        quotes = fetch_last_session_quotes(syms)
         missing = syms
-        # Overlay latest official quote below after charting fetch
-        for sym in syms:
-            if sym in quotes:
-                out.setdefault("_quotes", {})[sym] = quotes[sym]
-
-    quotes_cache = out.pop("_quotes", {})
 
     if missing:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=min(max_workers, len(missing))) as ex:
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=min(max_workers + 1, len(missing) + 1)
+        ) as ex:
+            fut_quotes = (
+                ex.submit(fetch_last_session_quotes, syms)
+                if days > 500
+                else None
+            )
             fut_map = {ex.submit(_fetch_charting_ohlcv_one, sym, end, days): sym for sym in missing}
+            if fut_quotes is not None:
+                try:
+                    quotes_cache = fut_quotes.result() or {}
+                except Exception:
+                    quotes_cache = {}
             for fut in concurrent.futures.as_completed(fut_map):
                 sym = fut_map[fut]
                 try:

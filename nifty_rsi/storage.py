@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -16,6 +18,26 @@ from nifty_rsi.nse_client import StockQuoteResult
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "data" / "nifty_rsi.db"
 DEFAULT_USER_ID = "admin@local"
+
+_INIT_LOCK = threading.Lock()
+_INITIALIZED_TARGETS: set[str] = set()
+_POOL_LOCK = threading.Lock()
+_PG_POOLS: dict[str, queue.LifoQueue] = {}
+
+
+def reset_db_pools() -> None:
+    """Clear initialization flags and close pooled PostgreSQL connections (for tests)."""
+    with _INIT_LOCK:
+        _INITIALIZED_TARGETS.clear()
+    with _POOL_LOCK:
+        for pool in _PG_POOLS.values():
+            while not pool.empty():
+                try:
+                    conn = pool.get_nowait()
+                    conn.close()
+                except Exception:
+                    pass
+        _PG_POOLS.clear()
 
 
 def get_database_url() -> str | None:
@@ -52,34 +74,100 @@ def _adapt_sql(sql: str, is_postgres: bool) -> str:
     return sql.replace("?", "%s")
 
 
-@contextmanager
-def _db_session(
+def _resolve_db_target(
     db_path: Path | None = None, db_url: str | None = None
-) -> Iterator[tuple[object, bool]]:
-    """Yield (connection, is_postgres) with automatic commit/close."""
+) -> tuple[str | None, Path | None, str]:
     if db_url is not None:
         resolved_url: str | None = db_url
     elif db_path is not None:
         resolved_url = None
     else:
         resolved_url = get_database_url()
-    if resolved_url:
-        import psycopg
-        from psycopg.rows import dict_row
 
-        conn = psycopg.connect(resolved_url, row_factory=dict_row)
+    if resolved_url:
+        return resolved_url, None, f"pg::{resolved_url}"
+    resolved_path = (db_path if db_path is not None else DEFAULT_DB_PATH).resolve()
+    return None, resolved_path, f"sqlite::{resolved_path}"
+
+
+def _get_pg_pool(resolved_url: str) -> queue.LifoQueue:
+    with _POOL_LOCK:
+        pool = _PG_POOLS.get(resolved_url)
+        if pool is None:
+            pool = queue.LifoQueue(maxsize=8)
+            _PG_POOLS[resolved_url] = pool
+        return pool
+
+
+def _open_pg_connection(resolved_url: str):
+    import psycopg
+    from psycopg.rows import dict_row
+
+    return psycopg.connect(
+        resolved_url,
+        row_factory=dict_row,
+        connect_timeout=10,
+        keepalives=1,
+        keepalives_idle=30,
+        keepalives_interval=10,
+        keepalives_count=5,
+    )
+
+
+@contextmanager
+def _db_session(
+    db_path: Path | None = None, db_url: str | None = None
+) -> Iterator[tuple[object, bool]]:
+    """Yield (connection, is_postgres) reusing pooled PostgreSQL connections."""
+    resolved_url, resolved_path, _ = _resolve_db_target(db_path=db_path, db_url=db_url)
+    if resolved_url:
+        pool = _get_pg_pool(resolved_url)
+        conn = None
+        while not pool.empty():
+            try:
+                candidate = pool.get_nowait()
+                if not getattr(candidate, "closed", True) and not getattr(candidate, "broken", False):
+                    conn = candidate
+                    break
+                try:
+                    candidate.close()
+                except Exception:
+                    pass
+            except queue.Empty:
+                break
+
+        if conn is None:
+            conn = _open_pg_connection(resolved_url)
+
+        reusable = True
         try:
             yield conn, True
             conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
+        except Exception as exc:
+            reusable = False
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            # Retry once transparently only if connection died? No, raise; close dead conn.
+            if getattr(conn, "closed", False) or getattr(conn, "broken", False):
+                reusable = False
+            raise exc
         finally:
-            conn.close()
+            if reusable and not getattr(conn, "closed", True) and not getattr(conn, "broken", False):
+                try:
+                    pool.put_nowait(conn)
+                except queue.Full:
+                    conn.close()
+            else:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
     else:
-        resolved_path = db_path if db_path is not None else DEFAULT_DB_PATH
+        assert resolved_path is not None
         resolved_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(resolved_path))
+        conn = sqlite3.connect(str(resolved_path), timeout=15)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON;")
         try:
@@ -124,153 +212,170 @@ def _insert_returning_id(
 
 
 def init_db(db_path: Path | None = None, db_url: str | None = None) -> None:
-    """Create database tables and migrate missing columns if needed."""
-    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
-        pk_def = "SERIAL PRIMARY KEY" if is_pg else "INTEGER PRIMARY KEY AUTOINCREMENT"
-        statements = [
-            f"""
-            CREATE TABLE IF NOT EXISTS user_watchlists (
-                id {pk_def},
-                user_id TEXT NOT NULL DEFAULT '{DEFAULT_USER_ID}',
-                strategy TEXT NOT NULL,
-                source_filename TEXT,
-                symbols_json TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                UNIQUE(user_id, strategy)
-            )
-            """,
-            f"""
-            CREATE TABLE IF NOT EXISTS snapshots (
-                id {pk_def},
-                user_id TEXT NOT NULL DEFAULT '{DEFAULT_USER_ID}',
-                profile TEXT NOT NULL DEFAULT 'Default',
-                name TEXT NOT NULL,
-                source_filename TEXT,
-                rsi_period INTEGER NOT NULL DEFAULT 14,
-                last_trading_date TEXT,
-                created_at TEXT NOT NULL,
-                stock_count INTEGER NOT NULL,
-                symbols_json TEXT NOT NULL
-            )
-            """,
-            f"""
-            CREATE TABLE IF NOT EXISTS snapshot_rows (
-                id {pk_def},
-                snapshot_id INTEGER NOT NULL REFERENCES snapshots(id) ON DELETE CASCADE,
-                row_order INTEGER NOT NULL,
-                symbol TEXT NOT NULL,
-                company_name TEXT,
-                current_price DOUBLE PRECISION,
-                rsi DOUBLE PRECISION,
-                ema10 DOUBLE PRECISION,
-                ema20 DOUBLE PRECISION,
-                alert TEXT,
-                history_json TEXT,
-                error TEXT
-            )
-            """,
-            f"""
-            CREATE TABLE IF NOT EXISTS holdings_buys (
-                id {pk_def},
-                user_id TEXT NOT NULL DEFAULT '{DEFAULT_USER_ID}',
-                strategy TEXT NOT NULL,
-                symbol TEXT NOT NULL,
-                company_name TEXT,
-                buy_price DOUBLE PRECISION NOT NULL,
-                buy_qty DOUBLE PRECISION NOT NULL,
-                buy_date TEXT NOT NULL,
-                notes TEXT,
-                created_at TEXT NOT NULL
-            )
-            """,
-            f"""
-            CREATE TABLE IF NOT EXISTS holdings_sells (
-                id {pk_def},
-                user_id TEXT NOT NULL DEFAULT '{DEFAULT_USER_ID}',
-                buy_id INTEGER NOT NULL REFERENCES holdings_buys(id) ON DELETE CASCADE,
-                strategy TEXT NOT NULL,
-                symbol TEXT NOT NULL,
-                sell_price DOUBLE PRECISION NOT NULL,
-                sell_qty DOUBLE PRECISION NOT NULL,
-                sell_date TEXT NOT NULL,
-                notes TEXT,
-                created_at TEXT NOT NULL
-            )
-            """,
-            f"""
-            CREATE TABLE IF NOT EXISTS fundamental_snapshots (
-                id {pk_def},
-                user_id TEXT NOT NULL DEFAULT '{DEFAULT_USER_ID}',
-                strategy TEXT NOT NULL DEFAULT 'Fundamental Scanner',
-                name TEXT NOT NULL,
-                source_filename TEXT,
-                created_at TEXT NOT NULL,
-                stock_count INTEGER NOT NULL,
-                rows_json TEXT NOT NULL
-            )
-            """,
-            f"""
-            CREATE TABLE IF NOT EXISTS user_plans (
-                id {pk_def},
-                user_id TEXT NOT NULL DEFAULT '{DEFAULT_USER_ID}',
-                plan_key TEXT NOT NULL,
-                data_json TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                UNIQUE(user_id, plan_key)
-            )
-            """,
-        ]
-        for stmt in statements:
-            _execute(conn, is_pg, stmt)
+    """Create database tables and migrate missing columns once per DB target."""
+    resolved_url, resolved_path, target_key = _resolve_db_target(
+        db_path=db_path, db_url=db_url
+    )
+    if target_key in _INITIALIZED_TARGETS and (
+        resolved_url is not None or (resolved_path is not None and resolved_path.exists())
+    ):
+        return
 
-        # Safe column migrations for existing local SQLite databases BEFORE index creation
-        if not is_pg:
-            migrations = {
-                "snapshot_rows": [("alert", "TEXT")],
-                "snapshots": [
-                    ("user_id", f"TEXT NOT NULL DEFAULT '{DEFAULT_USER_ID}'"),
-                    ("last_trading_date", "TEXT"),
-                ],
-                "holdings_buys": [
-                    ("user_id", f"TEXT NOT NULL DEFAULT '{DEFAULT_USER_ID}'")
-                ],
-                "holdings_sells": [
-                    ("user_id", f"TEXT NOT NULL DEFAULT '{DEFAULT_USER_ID}'")
-                ],
-            }
-            for table, cols_to_add in migrations.items():
-                existing = {
-                    r["name"]
-                    for r in _execute(conn, False, f"PRAGMA table_info({table})").fetchall()
+    with _INIT_LOCK:
+        if target_key in _INITIALIZED_TARGETS and (
+            resolved_url is not None or (resolved_path is not None and resolved_path.exists())
+        ):
+            return
+        with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+            pk_def = "SERIAL PRIMARY KEY" if is_pg else "INTEGER PRIMARY KEY AUTOINCREMENT"
+            statements = [
+                f"""
+                CREATE TABLE IF NOT EXISTS user_watchlists (
+                    id {pk_def},
+                    user_id TEXT NOT NULL DEFAULT '{DEFAULT_USER_ID}',
+                    strategy TEXT NOT NULL,
+                    source_filename TEXT,
+                    symbols_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(user_id, strategy)
+                )
+                """,
+                f"""
+                CREATE TABLE IF NOT EXISTS snapshots (
+                    id {pk_def},
+                    user_id TEXT NOT NULL DEFAULT '{DEFAULT_USER_ID}',
+                    profile TEXT NOT NULL DEFAULT 'Default',
+                    name TEXT NOT NULL,
+                    source_filename TEXT,
+                    rsi_period INTEGER NOT NULL DEFAULT 14,
+                    last_trading_date TEXT,
+                    created_at TEXT NOT NULL,
+                    stock_count INTEGER NOT NULL,
+                    symbols_json TEXT NOT NULL
+                )
+                """,
+                f"""
+                CREATE TABLE IF NOT EXISTS snapshot_rows (
+                    id {pk_def},
+                    snapshot_id INTEGER NOT NULL REFERENCES snapshots(id) ON DELETE CASCADE,
+                    row_order INTEGER NOT NULL,
+                    symbol TEXT NOT NULL,
+                    company_name TEXT,
+                    current_price DOUBLE PRECISION,
+                    rsi DOUBLE PRECISION,
+                    ema10 DOUBLE PRECISION,
+                    ema20 DOUBLE PRECISION,
+                    alert TEXT,
+                    history_json TEXT,
+                    error TEXT
+                )
+                """,
+                f"""
+                CREATE TABLE IF NOT EXISTS holdings_buys (
+                    id {pk_def},
+                    user_id TEXT NOT NULL DEFAULT '{DEFAULT_USER_ID}',
+                    strategy TEXT NOT NULL,
+                    symbol TEXT NOT NULL,
+                    company_name TEXT,
+                    buy_price DOUBLE PRECISION NOT NULL,
+                    buy_qty DOUBLE PRECISION NOT NULL,
+                    buy_date TEXT NOT NULL,
+                    notes TEXT,
+                    created_at TEXT NOT NULL
+                )
+                """,
+                f"""
+                CREATE TABLE IF NOT EXISTS holdings_sells (
+                    id {pk_def},
+                    user_id TEXT NOT NULL DEFAULT '{DEFAULT_USER_ID}',
+                    buy_id INTEGER NOT NULL REFERENCES holdings_buys(id) ON DELETE CASCADE,
+                    strategy TEXT NOT NULL,
+                    symbol TEXT NOT NULL,
+                    sell_price DOUBLE PRECISION NOT NULL,
+                    sell_qty DOUBLE PRECISION NOT NULL,
+                    sell_date TEXT NOT NULL,
+                    notes TEXT,
+                    created_at TEXT NOT NULL
+                )
+                """,
+                f"""
+                CREATE TABLE IF NOT EXISTS fundamental_snapshots (
+                    id {pk_def},
+                    user_id TEXT NOT NULL DEFAULT '{DEFAULT_USER_ID}',
+                    strategy TEXT NOT NULL DEFAULT 'Fundamental Scanner',
+                    name TEXT NOT NULL,
+                    source_filename TEXT,
+                    created_at TEXT NOT NULL,
+                    stock_count INTEGER NOT NULL,
+                    rows_json TEXT NOT NULL
+                )
+                """,
+                f"""
+                CREATE TABLE IF NOT EXISTS user_plans (
+                    id {pk_def},
+                    user_id TEXT NOT NULL DEFAULT '{DEFAULT_USER_ID}',
+                    plan_key TEXT NOT NULL,
+                    data_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(user_id, plan_key)
+                )
+                """,
+            ]
+            index_statements = [
+                """
+                CREATE INDEX IF NOT EXISTS idx_snapshots_user_profile
+                    ON snapshots (user_id, profile, id DESC)
+                """,
+                """
+                CREATE INDEX IF NOT EXISTS idx_holdings_buys_user_strategy
+                    ON holdings_buys (user_id, strategy, buy_date DESC, id DESC)
+                """,
+                """
+                CREATE INDEX IF NOT EXISTS idx_holdings_sells_user_strategy
+                    ON holdings_sells (user_id, strategy, sell_date DESC, id DESC)
+                """,
+                """
+                CREATE INDEX IF NOT EXISTS idx_fund_snapshots_user_strategy
+                    ON fundamental_snapshots (user_id, strategy, id DESC)
+                """,
+            ]
+
+            if is_pg:
+                # Batch all DDL into a single PostgreSQL round-trip.
+                combined_ddl = ";\n".join(s.strip().rstrip(";") for s in (statements + index_statements)) + ";"
+                with conn.cursor() as cur:  # type: ignore[attr-defined]
+                    cur.execute(combined_ddl)
+            else:
+                for stmt in statements:
+                    _execute(conn, False, stmt)
+                migrations = {
+                    "snapshot_rows": [("alert", "TEXT")],
+                    "snapshots": [
+                        ("user_id", f"TEXT NOT NULL DEFAULT '{DEFAULT_USER_ID}'"),
+                        ("last_trading_date", "TEXT"),
+                    ],
+                    "holdings_buys": [
+                        ("user_id", f"TEXT NOT NULL DEFAULT '{DEFAULT_USER_ID}'")
+                    ],
+                    "holdings_sells": [
+                        ("user_id", f"TEXT NOT NULL DEFAULT '{DEFAULT_USER_ID}'")
+                    ],
                 }
-                for col_name, col_def in cols_to_add:
-                    if col_name not in existing:
-                        _execute(
-                            conn,
-                            False,
-                            f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}",
-                        )
-
-        index_statements = [
-            """
-            CREATE INDEX IF NOT EXISTS idx_snapshots_user_profile
-                ON snapshots (user_id, profile, id DESC)
-            """,
-            """
-            CREATE INDEX IF NOT EXISTS idx_holdings_buys_user_strategy
-                ON holdings_buys (user_id, strategy, buy_date DESC, id DESC)
-            """,
-            """
-            CREATE INDEX IF NOT EXISTS idx_holdings_sells_user_strategy
-                ON holdings_sells (user_id, strategy, sell_date DESC, id DESC)
-            """,
-            """
-            CREATE INDEX IF NOT EXISTS idx_fund_snapshots_user_strategy
-                ON fundamental_snapshots (user_id, strategy, id DESC)
-            """,
-        ]
-        for idx_stmt in index_statements:
-            _execute(conn, is_pg, idx_stmt)
+                for table, cols_to_add in migrations.items():
+                    existing = {
+                        r["name"]
+                        for r in _execute(conn, False, f"PRAGMA table_info({table})").fetchall()
+                    }
+                    for col_name, col_def in cols_to_add:
+                        if col_name not in existing:
+                            _execute(
+                                conn,
+                                False,
+                                f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}",
+                            )
+                for idx_stmt in index_statements:
+                    _execute(conn, False, idx_stmt)
+        _INITIALIZED_TARGETS.add(target_key)
 
 
 # ---------------------------------------------------------------------------
@@ -527,29 +632,202 @@ def load_snapshot(
     return data
 
 
+def _decode_snapshot_rows(row_records: list) -> list[StockQuoteResult]:
+    results = []
+    for r in row_records:
+        history = json.loads(r["history_json"]) if r["history_json"] else []
+        alert = (
+            r["alert"]
+            if r["alert"] is not None
+            else detect_ema_crossover_from_history(history)
+        )
+        results.append(
+            StockQuoteResult(
+                symbol=str(r["symbol"]),
+                company_name=str(r["company_name"] or r["symbol"]),
+                current_price=r["current_price"],
+                rsi=r["rsi"],
+                ema10=r["ema10"],
+                ema20=r["ema20"],
+                alert=str(alert or "NONE"),
+                history=history,
+                error=r["error"],
+            )
+        )
+    return results
+
+
 def load_latest_snapshot(
     profile: str = "Default",
     user_id: str = DEFAULT_USER_ID,
     db_path: Path | None = None,
     db_url: str | None = None,
 ) -> dict[str, object] | None:
-    """Load the most recent saved snapshot for the given user and profile."""
+    """Load the most recent saved snapshot for the given user and profile in one session."""
     init_db(db_path=db_path, db_url=db_url)
     with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
-        row = _execute(
+        meta = _execute(
             conn,
             is_pg,
             """
-            SELECT id FROM snapshots
+            SELECT * FROM snapshots
             WHERE user_id = ? AND profile = ?
             ORDER BY id DESC
             LIMIT 1
             """,
             (user_id, profile),
         ).fetchone()
-    if row is None:
-        return None
-    return load_snapshot(int(row["id"]), db_path=db_path, db_url=db_url)
+        if meta is None:
+            return None
+        row_records = _execute(
+            conn,
+            is_pg,
+            """
+            SELECT symbol, company_name, current_price, rsi, ema10, ema20, alert, history_json, error
+            FROM snapshot_rows
+            WHERE snapshot_id = ?
+            ORDER BY row_order ASC
+            """,
+            (int(meta["id"]),),
+        ).fetchall()
+
+    data = dict(meta)
+    data["symbols"] = json.loads(meta["symbols_json"])
+    data["results"] = _decode_snapshot_rows(row_records)
+    return data
+
+
+def load_strategy_bootstrap(
+    strategy_title: str,
+    user_id: str = DEFAULT_USER_ID,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> tuple[dict[str, object] | None, dict[str, object] | None]:
+    """Load both saved watchlist and latest snapshot in ONE DB session."""
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        wl_row = _execute(
+            conn,
+            is_pg,
+            """
+            SELECT source_filename, symbols_json, updated_at
+            FROM user_watchlists
+            WHERE user_id = ? AND strategy = ?
+            """,
+            (user_id, strategy_title),
+        ).fetchone()
+        meta = _execute(
+            conn,
+            is_pg,
+            """
+            SELECT * FROM snapshots
+            WHERE user_id = ? AND profile = ?
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (user_id, strategy_title),
+        ).fetchone()
+        row_records = (
+            _execute(
+                conn,
+                is_pg,
+                """
+                SELECT symbol, company_name, current_price, rsi, ema10, ema20, alert, history_json, error
+                FROM snapshot_rows
+                WHERE snapshot_id = ?
+                ORDER BY row_order ASC
+                """,
+                (int(meta["id"]),),
+            ).fetchall()
+            if meta is not None
+            else []
+        )
+
+    watchlist = None
+    if wl_row is not None:
+        raw_items = json.loads(wl_row["symbols_json"])
+        stocks = [
+            StockInput(symbol=str(i["symbol"]), company_name=i.get("company_name"))
+            for i in raw_items
+            if i.get("symbol")
+        ]
+        watchlist = {
+            "source_filename": wl_row["source_filename"],
+            "stocks": stocks,
+            "updated_at": wl_row["updated_at"],
+        }
+
+    snapshot = None
+    if meta is not None:
+        snapshot = dict(meta)
+        snapshot["symbols"] = json.loads(meta["symbols_json"])
+        snapshot["results"] = _decode_snapshot_rows(row_records)
+
+    return watchlist, snapshot
+
+
+def load_guru_bootstrap(
+    scan_key: str,
+    user_id: str = DEFAULT_USER_ID,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> tuple[dict[str, object] | None, dict[str, object] | None]:
+    """Load both saved watchlist and latest GURU/Fundamental snapshot in ONE DB session."""
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        wl_row = _execute(
+            conn,
+            is_pg,
+            """
+            SELECT source_filename, symbols_json, updated_at
+            FROM user_watchlists
+            WHERE user_id = ? AND strategy = ?
+            """,
+            (user_id, scan_key),
+        ).fetchone()
+        snap_row = _execute(
+            conn,
+            is_pg,
+            """
+            SELECT id, name, source_filename, created_at, stock_count, rows_json
+            FROM fundamental_snapshots
+            WHERE user_id = ? AND strategy = ?
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (user_id, scan_key),
+        ).fetchone()
+
+    watchlist = None
+    if wl_row is not None:
+        raw_items = json.loads(wl_row["symbols_json"])
+        stocks = [
+            StockInput(symbol=str(i["symbol"]), company_name=i.get("company_name"))
+            for i in raw_items
+            if i.get("symbol")
+        ]
+        watchlist = {
+            "source_filename": wl_row["source_filename"],
+            "stocks": stocks,
+            "updated_at": wl_row["updated_at"],
+        }
+
+    latest = None
+    if snap_row is not None:
+        try:
+            rows = json.loads(snap_row["rows_json"])
+        except Exception:
+            rows = []
+        latest = {
+            "id": int(snap_row["id"]),
+            "name": snap_row["name"],
+            "source_filename": snap_row["source_filename"],
+            "created_at": snap_row["created_at"],
+            "stock_count": int(snap_row["stock_count"]),
+            "rows": rows,
+        }
+
+    return watchlist, latest
 
 
 def delete_snapshot(

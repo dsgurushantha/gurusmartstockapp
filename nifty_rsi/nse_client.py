@@ -289,7 +289,7 @@ class NSEClient:
                 if missing_name_syms:
                     try:
                         with ThreadPoolExecutor(
-                            max_workers=min(max_workers, len(missing_name_syms))
+                            max_workers=min(12, len(missing_name_syms))
                         ) as ex:
                             fut_map = {
                                 ex.submit(self.lookup_company_name, sym): sym

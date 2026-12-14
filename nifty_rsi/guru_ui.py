@@ -279,8 +279,7 @@ def _ensure_guru_state(
     root = st.session_state.setdefault("guru_scanner_state", {})
     user_bucket = root.setdefault(user.user_id, {})
     if scan_key not in user_bucket:
-        watchlist = storage.load_watchlist(scan_key, user_id=user.user_id)
-        latest = storage.load_latest_fundamental_scan(strategy=scan_key, user_id=user.user_id)
+        watchlist, latest = storage.load_guru_bootstrap(scan_key, user_id=user.user_id)
 
         stocks: list[file_parser.StockInput] = []
         source_filename: str | None = None
@@ -725,7 +724,9 @@ def render_magic_box_page(user: CurrentUser) -> None:
             "NIFTYNEXT50 Strategy",
             "NIFTYNEXT50 Holdings",
             "REIT & InvIT Reference",
-        ]
+        ],
+        key="tabs_nicolas_darvas",
+        on_change="rerun",
     )
     darvas_cols = [
         "symbol",
@@ -744,68 +745,75 @@ def render_magic_box_page(user: CurrentUser) -> None:
         "w52_source",
     ]
     with tabs[0]:
-        _render_generic_scanner(
-            "darvas",
-            "NIFTY50 GURU Magic BOX",
-            user,
-            run_darvas_scan,
-            preset="nifty50",
-            preset_label="Load NIFTY50",
-            columns_order=darvas_cols,
-        )
+        if tabs[0].open:
+            _render_generic_scanner(
+                "darvas",
+                "NIFTY50 GURU Magic BOX",
+                user,
+                run_darvas_scan,
+                preset="nifty50",
+                preset_label="Load NIFTY50",
+                columns_order=darvas_cols,
+            )
     with tabs[1]:
-        cfg = _make_strategy_cfg("darvas_equity", "NIFTY50 GURU Magic BOX", "nifty50_stocks.csv")
-        render_holdings_tab(
-            cfg,
-            user,
-            after_open_positions_fn=lambda rows: _render_advanced_box_and_plan(
-                rows, "darvas", "plan_darvas", user, "GURU Magic BOX"
-            ),
-        )
+        if tabs[1].open:
+            cfg = _make_strategy_cfg("darvas_equity", "NIFTY50 GURU Magic BOX", "nifty50_stocks.csv")
+            render_holdings_tab(
+                cfg,
+                user,
+                after_open_positions_fn=lambda rows: _render_advanced_box_and_plan(
+                    rows, "darvas", "plan_darvas", user, "GURU Magic BOX"
+                ),
+            )
     with tabs[2]:
-        _render_generic_scanner(
-            "reit_invit",
-            "REIT & InvIT Strategy",
-            user,
-            run_reit_invit_scan,
-            preset="reits_invits",
-            preset_label="Load All REITs/InvITs",
-        )
+        if tabs[2].open:
+            _render_generic_scanner(
+                "reit_invit",
+                "REIT & InvIT Strategy",
+                user,
+                run_reit_invit_scan,
+                preset="reits_invits",
+                preset_label="Load All REITs/InvITs",
+            )
     with tabs[3]:
-        render_holdings_tab(
-            _make_strategy_cfg("reits_invits", "REITs & InvITs"), user
-        )
+        if tabs[3].open:
+            render_holdings_tab(
+                _make_strategy_cfg("reits_invits", "REITs & InvITs"), user
+            )
     with tabs[4]:
-        _render_generic_scanner(
-            "darvas_nn50",
-            "NIFTYNEXT50 GURU Magic BOX",
-            user,
-            run_darvas_scan,
-            preset="niftynext50",
-            preset_label="Load NIFTYNEXT50",
-            columns_order=darvas_cols,
-        )
+        if tabs[4].open:
+            _render_generic_scanner(
+                "darvas_nn50",
+                "NIFTYNEXT50 GURU Magic BOX",
+                user,
+                run_darvas_scan,
+                preset="niftynext50",
+                preset_label="Load NIFTYNEXT50",
+                columns_order=darvas_cols,
+            )
     with tabs[5]:
-        cfg_nn = _make_strategy_cfg(
-            "darvas_equity_nn50", "NIFTYNEXT50 GURU Magic BOX", "niftynext50_stocks.csv"
-        )
-        render_holdings_tab(
-            cfg_nn,
-            user,
-            after_open_positions_fn=lambda rows: _render_advanced_box_and_plan(
-                rows, "darvas_nn50", "plan_darvas_nn50", user, "NIFTYNEXT50 Magic BOX"
-            ),
-        )
+        if tabs[5].open:
+            cfg_nn = _make_strategy_cfg(
+                "darvas_equity_nn50", "NIFTYNEXT50 GURU Magic BOX", "niftynext50_stocks.csv"
+            )
+            render_holdings_tab(
+                cfg_nn,
+                user,
+                after_open_positions_fn=lambda rows: _render_advanced_box_and_plan(
+                    rows, "darvas_nn50", "plan_darvas_nn50", user, "NIFTYNEXT50 Magic BOX"
+                ),
+            )
     with tabs[6]:
-        st.caption("Official NSE Quote API (`RR` / `IV` / `IL` series) reference universe for REITs & InvITs.")
-        _render_generic_scanner(
-            "reit_reference",
-            "REIT & InvIT Reference",
-            user,
-            run_reit_invit_scan,
-            preset="reits_invits",
-            preset_label="Load Reference Universe",
-        )
+        if tabs[6].open:
+            st.caption("Official NSE Quote API (`RR` / `IV` / `IL` series) reference universe for REITs & InvITs.")
+            _render_generic_scanner(
+                "reit_reference",
+                "REIT & InvIT Reference",
+                user,
+                run_reit_invit_scan,
+                preset="reits_invits",
+                preset_label="Load Reference Universe",
+            )
 
 
 def render_peace_of_mind_page(user: CurrentUser) -> None:
@@ -818,7 +826,9 @@ def render_peace_of_mind_page(user: CurrentUser) -> None:
             "GURU POM BANKNIFTY Holdings",
             "Gold & Silver",
             "Gold & Silver Holdings",
-        ]
+        ],
+        key="tabs_khazana",
+        on_change="rerun",
     )
     cols = [
         "symbol",
@@ -839,24 +849,26 @@ def render_peace_of_mind_page(user: CurrentUser) -> None:
     ]
     for t_scan, t_hold, skey, slabel, hkey, preset, plabel, sample_fn in specs:
         with tabs[t_scan]:
-            _render_generic_scanner(
-                skey,
-                slabel,
-                user,
-                run_darvas_scan,
-                preset=preset,
-                preset_label=plabel,
-                columns_order=cols,
-            )
+            if tabs[t_scan].open:
+                _render_generic_scanner(
+                    skey,
+                    slabel,
+                    user,
+                    run_darvas_scan,
+                    preset=preset,
+                    preset_label=plabel,
+                    columns_order=cols,
+                )
         with tabs[t_hold]:
-            cfg = _make_strategy_cfg(hkey, slabel, sample_fn)
-            render_holdings_tab(
-                cfg,
-                user,
-                after_open_positions_fn=lambda rows, sk=skey, sl=slabel: _render_advanced_box_and_plan(
-                    rows, sk, f"plan_{sk}", user, sl
-                ),
-            )
+            if tabs[t_hold].open:
+                cfg = _make_strategy_cfg(hkey, slabel, sample_fn)
+                render_holdings_tab(
+                    cfg,
+                    user,
+                    after_open_positions_fn=lambda rows, sk=skey, sl=slabel: _render_advanced_box_and_plan(
+                        rows, sk, f"plan_{sk}", user, sl
+                    ),
+                )
 
 
 def render_etf_strategy_page(user: CurrentUser) -> None:
@@ -868,78 +880,91 @@ def render_etf_strategy_page(user: CurrentUser) -> None:
             "ETF magic SIP (124 DMA)",
             "ETF Magic Holdings",
             "ETF Live (NSE)",
-        ]
+        ],
+        key="tabs_etf_strategy",
+        on_change="rerun",
     )
     with tabs[0]:
-        _render_generic_scanner(
-            "etf_dma",
-            "20DMA ETF SHOP DAILY",
-            user,
-            run_etf_dma_scan,
-            preset="etf_shop",
-            preset_label="Load 30 ETFs",
-        )
+        if tabs[0].open:
+            _render_generic_scanner(
+                "etf_dma",
+                "20DMA ETF SHOP DAILY",
+                user,
+                run_etf_dma_scan,
+                preset="etf_shop",
+                preset_label="Load 30 ETFs",
+            )
     with tabs[1]:
-        render_holdings_tab(_make_strategy_cfg("etf_20dma_equity", "20 DMA ETF"), user)
+        if tabs[1].open:
+            render_holdings_tab(_make_strategy_cfg("etf_20dma_equity", "20 DMA ETF"), user)
     with tabs[2]:
-        _render_generic_scanner(
-            "etf_magic_sip",
-            "ETF magic SIP",
-            user,
-            run_etf_magic_sip_scan,
-            preset="etf_shop",
-            preset_label="Load 30 ETFs",
-        )
+        if tabs[2].open:
+            _render_generic_scanner(
+                "etf_magic_sip",
+                "ETF magic SIP",
+                user,
+                run_etf_magic_sip_scan,
+                preset="etf_shop",
+                preset_label="Load 30 ETFs",
+            )
     with tabs[3]:
-        render_holdings_tab(_make_strategy_cfg("etf_magic_equity", "ETF Magic SIP"), user)
+        if tabs[3].open:
+            render_holdings_tab(_make_strategy_cfg("etf_magic_equity", "ETF Magic SIP"), user)
     with tabs[4]:
-        if st.button("Fetch Live NSE ETFs", type="primary", icon=":material/refresh:", key="fetch_live_etf_btn"):
-            with st.spinner("Fetching official NSE `/api/etf` market watch..."):
-                payload = nse_mcp_client.fetch_nse_etf_live()
-                st.session_state["live_nse_etf_payload"] = payload
-        payload = st.session_state.get("live_nse_etf_payload")
-        if payload:
-            if payload.get("error"):
-                st.error(payload["error"])
-            else:
-                st.caption(f"Official NSE timestamp: {payload.get('timestamp') or 'Live'}")
-                rows = payload.get("rows") or []
-                clean_rows = [
-                    {
-                        "Symbol": r.get("symbol"),
-                        "Underlying": r.get("assets"),
-                        "LTP": r.get("ltP"),
-                        "Change %": r.get("per"),
-                        "Volume": r.get("qty"),
-                        "52W High": r.get("wkHi"),
-                        "52W Low": r.get("wkLo"),
-                        "NAV": r.get("nav"),
-                    }
-                    for r in rows
-                    if isinstance(r, dict)
-                ]
-                st.dataframe(
-                    pd.DataFrame(clean_rows),
-                    width="stretch",
-                    hide_index=True,
-                    alt="Live NSE ETF market feed",
-                )
+        if tabs[4].open:
+            if st.button("Fetch Live NSE ETFs", type="primary", icon=":material/refresh:", key="fetch_live_etf_btn"):
+                with st.spinner("Fetching official NSE `/api/etf` market watch..."):
+                    payload = nse_mcp_client.fetch_nse_etf_live()
+                    st.session_state["live_nse_etf_payload"] = payload
+            payload = st.session_state.get("live_nse_etf_payload")
+            if payload:
+                if payload.get("error"):
+                    st.error(payload["error"])
+                else:
+                    st.caption(f"Official NSE timestamp: {payload.get('timestamp') or 'Live'}")
+                    rows = payload.get("rows") or []
+                    clean_rows = [
+                        {
+                            "Symbol": r.get("symbol"),
+                            "Underlying": r.get("assets"),
+                            "LTP": r.get("ltP"),
+                            "Change %": r.get("per"),
+                            "Volume": r.get("qty"),
+                            "52W High": r.get("wkHi"),
+                            "52W Low": r.get("wkLo"),
+                            "NAV": r.get("nav"),
+                        }
+                        for r in rows
+                        if isinstance(r, dict)
+                    ]
+                    st.dataframe(
+                        pd.DataFrame(clean_rows),
+                        width="stretch",
+                        hide_index=True,
+                        alt="Live NSE ETF market feed",
+                    )
 
 
 def render_reverse_box_page(user: CurrentUser) -> None:
     st.title("GURU Reverse BOX Strategy", anchor=False)
-    tab_scan, tab_hold = st.tabs(["GURU Reverse BOX Scan", "GURU Reverse BOX Holdings"])
+    tab_scan, tab_hold = st.tabs(
+        ["GURU Reverse BOX Scan", "GURU Reverse BOX Holdings"],
+        key="tabs_reverse_db",
+        on_change="rerun",
+    )
     with tab_scan:
-        _render_generic_scanner(
-            "reverse_db",
-            "GURU Reverse BOX (20 DMA)",
-            user,
-            run_etf_dma_scan,
-            preset="etf_shop",
-            preset_label="Load 30 ETFs",
-        )
+        if tab_scan.open:
+            _render_generic_scanner(
+                "reverse_db",
+                "GURU Reverse BOX (20 DMA)",
+                user,
+                run_etf_dma_scan,
+                preset="etf_shop",
+                preset_label="Load 30 ETFs",
+            )
     with tab_hold:
-        render_holdings_tab(_make_strategy_cfg("reverse_db_equity", "GURU Reverse BOX"), user)
+        if tab_hold.open:
+            render_holdings_tab(_make_strategy_cfg("reverse_db_equity", "GURU Reverse BOX"), user)
 
 
 def render_bullish_candle_page(user: CurrentUser) -> None:
@@ -950,56 +975,60 @@ def render_bullish_candle_page(user: CurrentUser) -> None:
             "Harami Holdings",
             "Engulfing Holdings",
             "Piercing Line Holdings",
-        ]
+        ],
+        key="tabs_bullish_candle",
+        on_change="rerun",
     )
     with tabs[0]:
-        gtt_amt = st.number_input(
-            "GTT Allocation per Stock (₹)",
-            min_value=1000.0,
-            value=10000.0,
-            step=1000.0,
-            key="bc_gtt_amt",
-        )
+        if tabs[0].open:
+            gtt_amt = st.number_input(
+                "GTT Allocation per Stock (₹)",
+                min_value=1000.0,
+                value=10000.0,
+                step=1000.0,
+                key="bc_gtt_amt",
+            )
 
-        def _bc_post(rows: list[dict[str, Any]]) -> None:
-            matched = [r for r in rows if r.get("any_match")]
-            if matched:
-                st.subheader(f"Matched Bullish Patterns ({len(matched)})", anchor=False)
-                out = []
-                for r in matched:
-                    out.append(
-                        {
-                            "Symbol": r["symbol"],
-                            "Company": r["company_name"],
-                            "Price (₹)": r["current_price"],
-                            "Patterns": r["patterns"],
-                            "Body Ratio": r["body_ratio"],
-                            "GTT Units": units_for(gtt_amt, r["current_price"]),
-                        }
+            def _bc_post(rows: list[dict[str, Any]]) -> None:
+                matched = [r for r in rows if r.get("any_match")]
+                if matched:
+                    st.subheader(f"Matched Bullish Patterns ({len(matched)})", anchor=False)
+                    out = []
+                    for r in matched:
+                        out.append(
+                            {
+                                "Symbol": r["symbol"],
+                                "Company": r["company_name"],
+                                "Price (₹)": r["current_price"],
+                                "Patterns": r["patterns"],
+                                "Body Ratio": r["body_ratio"],
+                                "GTT Units": units_for(gtt_amt, r["current_price"]),
+                            }
+                        )
+                    st.dataframe(
+                        pd.DataFrame(out),
+                        width="stretch",
+                        hide_index=True,
+                        alt="Stocks matching Bullish Harami, Bullish Engulfing, or Piercing Line",
                     )
-                st.dataframe(
-                    pd.DataFrame(out),
-                    width="stretch",
-                    hide_index=True,
-                    alt="Stocks matching Bullish Harami, Bullish Engulfing, or Piercing Line",
-                )
 
-        _render_generic_scanner(
-            "bullish_candle",
-            "Bullish Candle Scanner",
-            user,
-            run_bullish_candle_scan,
-            preset="nifty50",
-            preset_label="Load NIFTY50",
-            post_results_fn=_bc_post,
-        )
+            _render_generic_scanner(
+                "bullish_candle",
+                "Bullish Candle Scanner",
+                user,
+                run_bullish_candle_scan,
+                preset="nifty50",
+                preset_label="Load NIFTY50",
+                post_results_fn=_bc_post,
+            )
     for tab_idx, hkey, hlabel in (
         (1, "bullish_harami_equity", "Bullish Harami"),
         (2, "bullish_engulfing_equity", "Bullish Engulfing"),
         (3, "piercing_line_equity", "Piercing Line"),
     ):
         with tabs[tab_idx]:
-            render_holdings_tab(_make_strategy_cfg(hkey, hlabel), user)
+            if tabs[tab_idx].open:
+                render_holdings_tab(_make_strategy_cfg(hkey, hlabel), user)
 
 
 def render_heikin_ashi_page(user: CurrentUser) -> None:
@@ -1010,114 +1039,124 @@ def render_heikin_ashi_page(user: CurrentUser) -> None:
             "EMA7xEMA22 Holdings",
             "All EMAs Holdings",
             "Near EMA7 Holdings",
-        ]
+        ],
+        key="tabs_heikin_ashi",
+        on_change="rerun",
     )
     with tabs[0]:
-        gtt_amt = st.number_input(
-            "GTT Allocation per Stock (₹)",
-            min_value=1000.0,
-            value=10000.0,
-            step=1000.0,
-            key="ha_gtt_amt",
-        )
+        if tabs[0].open:
+            gtt_amt = st.number_input(
+                "GTT Allocation per Stock (₹)",
+                min_value=1000.0,
+                value=10000.0,
+                step=1000.0,
+                key="ha_gtt_amt",
+            )
 
-        def _ha_post(rows: list[dict[str, Any]]) -> None:
-            hits = [r for r in rows if r.get("cross722") or r.get("crossall") or r.get("nearema7")]
-            if hits:
-                st.subheader(f"Active Heikin-Ashi Setups ({len(hits)})", anchor=False)
-                out = [
-                    {
-                        "Symbol": r["symbol"],
-                        "Price (₹)": r["current_price"],
-                        "HA Close": r["ha_close"],
-                        "EMA7 x EMA22": r["sig_7_22"],
-                        "All EMAs": r["sig_all"],
-                        "Near EMA7": r["sig_e7"],
-                        "Gap %": r["gap_e7"],
-                        "GTT Units": units_for(gtt_amt, r["current_price"]),
-                    }
-                    for r in hits
-                ]
-                st.dataframe(
-                    pd.DataFrame(out),
-                    width="stretch",
-                    hide_index=True,
-                    alt="Active Heikin-Ashi EMA signals with GTT units",
-                )
+            def _ha_post(rows: list[dict[str, Any]]) -> None:
+                hits = [r for r in rows if r.get("cross722") or r.get("crossall") or r.get("nearema7")]
+                if hits:
+                    st.subheader(f"Active Heikin-Ashi Setups ({len(hits)})", anchor=False)
+                    out = [
+                        {
+                            "Symbol": r["symbol"],
+                            "Price (₹)": r["current_price"],
+                            "HA Close": r["ha_close"],
+                            "EMA7 x EMA22": r["sig_7_22"],
+                            "All EMAs": r["sig_all"],
+                            "Near EMA7": r["sig_e7"],
+                            "Gap %": r["gap_e7"],
+                            "GTT Units": units_for(gtt_amt, r["current_price"]),
+                        }
+                        for r in hits
+                    ]
+                    st.dataframe(
+                        pd.DataFrame(out),
+                        width="stretch",
+                        hide_index=True,
+                        alt="Active Heikin-Ashi EMA signals with GTT units",
+                    )
 
-        _render_generic_scanner(
-            "heikin_ashi",
-            "Heikin Ashi EMA Scanner",
-            user,
-            run_heikin_ashi_scan,
-            preset="nifty50",
-            preset_label="Load NIFTY50",
-            post_results_fn=_ha_post,
-        )
+            _render_generic_scanner(
+                "heikin_ashi",
+                "Heikin Ashi EMA Scanner",
+                user,
+                run_heikin_ashi_scan,
+                preset="nifty50",
+                preset_label="Load NIFTY50",
+                post_results_fn=_ha_post,
+            )
     for tab_idx, hkey, hlabel in (
         (1, "ha_ema722_equity", "HA EMA7xEMA22 Cross"),
         (2, "ha_all_ema_equity", "HA Above All EMAs"),
         (3, "ha_ema7_equity", "HA Near EMA7"),
     ):
         with tabs[tab_idx]:
-            render_holdings_tab(_make_strategy_cfg(hkey, hlabel), user)
+            if tabs[tab_idx].open:
+                render_holdings_tab(_make_strategy_cfg(hkey, hlabel), user)
 
 
 def render_etf_shop_page(user: CurrentUser) -> None:
     st.title("GURU ETF SHOP", anchor=False)
-    tab_shop, tab_hold = st.tabs(["Today Buy Lists & All ETFs", "ETF SHOP Holdings"])
+    tab_shop, tab_hold = st.tabs(
+        ["Today Buy Lists & All ETFs", "ETF SHOP Holdings"],
+        key="tabs_etf_shop",
+        on_change="rerun",
+    )
     with tab_shop:
-        gtt_amt = st.number_input(
-            "GTT Buy Budget per ETF (₹)",
-            min_value=1000.0,
-            value=10000.0,
-            step=1000.0,
-            key="etf_shop_gtt_amt",
-        )
+        if tab_shop.open:
+            gtt_amt = st.number_input(
+                "GTT Buy Budget per ETF (₹)",
+                min_value=1000.0,
+                value=10000.0,
+                step=1000.0,
+                key="etf_shop_gtt_amt",
+            )
 
-        def _shop_post(rows: list[dict[str, Any]]) -> None:
-            top = top_etf_shop_lists(rows, n=5)
-            c1, c2, c3 = st.columns(3)
-            cards = [
-                (c1, "Top 5 Below 20 DMA", top["by_dma20"], "pct_vs_dma20", "% vs 20DMA"),
-                (c2, "Top 5 Lowest SRTV (124 DMA)", top["by_srtv"], "srtv", "SRTV"),
-                (c3, "Top 5 Near 52W Low", top["by_low52"], "pct_vs_low", "% vs 52W Low"),
-            ]
-            for col, heading, items, metric_key, label in cards:
-                with col:
-                    with st.container(border=True):
-                        st.subheader(heading, anchor=False)
-                        if not items:
-                            st.caption("No qualifying ETFs.")
-                        else:
-                            mini = [
-                                {
-                                    "Symbol": r["symbol"],
-                                    "CMP": r.get("cmp"),
-                                    label: r.get(metric_key),
-                                    "Units": units_for(gtt_amt, r.get("cmp")),
-                                    "Zone": r.get("gtt_output"),
-                                }
-                                for r in items
-                            ]
-                            st.dataframe(
-                                pd.DataFrame(mini),
-                                width="stretch",
-                                hide_index=True,
-                                alt=heading,
-                            )
+            def _shop_post(rows: list[dict[str, Any]]) -> None:
+                top = top_etf_shop_lists(rows, n=5)
+                c1, c2, c3 = st.columns(3)
+                cards = [
+                    (c1, "Top 5 Below 20 DMA", top["by_dma20"], "pct_vs_dma20", "% vs 20DMA"),
+                    (c2, "Top 5 Lowest SRTV (124 DMA)", top["by_srtv"], "srtv", "SRTV"),
+                    (c3, "Top 5 Near 52W Low", top["by_low52"], "pct_vs_low", "% vs 52W Low"),
+                ]
+                for col, heading, items, metric_key, label in cards:
+                    with col:
+                        with st.container(border=True):
+                            st.subheader(heading, anchor=False)
+                            if not items:
+                                st.caption("No qualifying ETFs.")
+                            else:
+                                mini = [
+                                    {
+                                        "Symbol": r["symbol"],
+                                        "CMP": r.get("cmp"),
+                                        label: r.get(metric_key),
+                                        "Units": units_for(gtt_amt, r.get("cmp")),
+                                        "Zone": r.get("gtt_output"),
+                                    }
+                                    for r in items
+                                ]
+                                st.dataframe(
+                                    pd.DataFrame(mini),
+                                    width="stretch",
+                                    hide_index=True,
+                                    alt=heading,
+                                )
 
-        _render_generic_scanner(
-            "etf_shop",
-            "GURU ETF SHOP",
-            user,
-            run_etf_shop_scan,
-            preset="etf_shop",
-            preset_label="Load 30 ETFs",
-            post_results_fn=_shop_post,
-        )
+            _render_generic_scanner(
+                "etf_shop",
+                "GURU ETF SHOP",
+                user,
+                run_etf_shop_scan,
+                preset="etf_shop",
+                preset_label="Load 30 ETFs",
+                post_results_fn=_shop_post,
+            )
     with tab_hold:
-        render_holdings_tab(_make_strategy_cfg("etf_shop_equity", "GURU ETF SHOP"), user)
+        if tab_hold.open:
+            render_holdings_tab(_make_strategy_cfg("etf_shop_equity", "GURU ETF SHOP"), user)
 
 
 # ── 📂 Additional Strategies Renderers ───────────────────────────────────────────────────────
@@ -1125,18 +1164,24 @@ def render_etf_shop_page(user: CurrentUser) -> None:
 
 def render_general_strategy_page(user: CurrentUser) -> None:
     st.title("General Strategy Screener", anchor=False)
-    t1, t2 = st.tabs(["Guru Magic Breakout", "General Strategy Holdings"])
+    t1, t2 = st.tabs(
+        ["Guru Magic Breakout", "General Strategy Holdings"],
+        key="tabs_general_strategy",
+        on_change="rerun",
+    )
     with t1:
-        _render_generic_scanner(
-            "general_strategy",
-            "General Guru Magic",
-            user,
-            run_darvas_scan,
-            preset="nifty50",
-            preset_label="Load NIFTY50",
-        )
+        if t1.open:
+            _render_generic_scanner(
+                "general_strategy",
+                "General Guru Magic",
+                user,
+                run_darvas_scan,
+                preset="nifty50",
+                preset_label="Load NIFTY50",
+            )
     with t2:
-        render_holdings_tab(_make_strategy_cfg("general_strategy_equity", "General Strategy"), user)
+        if t2.open:
+            render_holdings_tab(_make_strategy_cfg("general_strategy_equity", "General Strategy"), user)
 
 
 def render_smart_business_page(user: CurrentUser) -> None:
@@ -1149,223 +1194,269 @@ def render_smart_business_page(user: CurrentUser) -> None:
             "LL ETF Holdings",
             "EFF (52W / 3Y / 5Y)",
             "EFF Holdings",
-        ]
+        ],
+        key="tabs_guru_smart_business",
+        on_change="rerun",
     )
     with tabs[0]:
-        _render_generic_scanner(
-            "daily_dukaan",
-            "Daily Dukaan",
-            user,
-            run_etf_dma_scan,
-            preset="nifty50",
-            preset_label="Load NIFTY50",
-        )
+        if tabs[0].open:
+            _render_generic_scanner(
+                "daily_dukaan",
+                "Daily Dukaan",
+                user,
+                run_etf_dma_scan,
+                preset="nifty50",
+                preset_label="Load NIFTY50",
+            )
     with tabs[1]:
-        render_holdings_tab(_make_strategy_cfg("daily_dukaan_equity", "Daily Dukaan"), user)
+        if tabs[1].open:
+            render_holdings_tab(_make_strategy_cfg("daily_dukaan_equity", "Daily Dukaan"), user)
     with tabs[2]:
-        _render_generic_scanner(
-            "ll_etf",
-            "LL ETF Statistical Screener",
-            user,
-            run_ll_eff_scan,
-            preset="etf_shop",
-            preset_label="Load 30 ETFs",
-        )
+        if tabs[2].open:
+            _render_generic_scanner(
+                "ll_etf",
+                "LL ETF Statistical Screener",
+                user,
+                run_ll_eff_scan,
+                preset="etf_shop",
+                preset_label="Load 30 ETFs",
+            )
     with tabs[3]:
-        render_holdings_tab(_make_strategy_cfg("ll_etf_equity", "LL ETF"), user)
+        if tabs[3].open:
+            render_holdings_tab(_make_strategy_cfg("ll_etf_equity", "LL ETF"), user)
     with tabs[4]:
-        _render_generic_scanner(
-            "eff",
-            "EFF Statistical Screener",
-            user,
-            run_ll_eff_scan,
-            preset="etf_shop",
-            preset_label="Load 30 ETFs",
-        )
+        if tabs[4].open:
+            _render_generic_scanner(
+                "eff",
+                "EFF Statistical Screener",
+                user,
+                run_ll_eff_scan,
+                preset="etf_shop",
+                preset_label="Load 30 ETFs",
+            )
     with tabs[5]:
-        render_holdings_tab(_make_strategy_cfg("eff_equity", "EFF"), user)
+        if tabs[5].open:
+            render_holdings_tab(_make_strategy_cfg("eff_equity", "EFF"), user)
 
 
 def render_ltha_page(user: CurrentUser) -> None:
     st.title("Long Term Holding Stocks Analysis", anchor=False)
-    t_ana, t_hold = st.tabs(["LTHA LTVI Analysis", "LTHA Equity Holdings"])
+    t_ana, t_hold = st.tabs(
+        ["LTHA LTVI Analysis", "LTHA Equity Holdings"],
+        key="tabs_ltha",
+        on_change="rerun",
+    )
     with t_ana:
-        with st.expander("Screener.in Credentials (Optional — unlocks Promoter Pledged %)", expanded=False):
-            c1, c2 = st.columns(2)
-            sc_user = c1.text_input("Screener Email/Username", key="ltha_sc_user")
-            sc_pass = c2.text_input("Screener Password", type="password", key="ltha_sc_pass")
-        enrich20 = st.checkbox(
-            "Enrich Top 20 lowest LTVI stocks with official NSE 52W High/Low & Green/Red Zone",
-            value=True,
-            key="ltha_enrich20",
-        )
-        _render_generic_scanner(
-            "ltha",
-            "LTHA Fundamental Ranking",
-            user,
-            run_ltha_scan,
-            preset="nifty50",
-            preset_label="Load NIFTY50",
-            show_ref_date=False,
-            runner_kwargs={
-                "username": sc_user or None,
-                "password": sc_pass or None,
-                "enrich_top20": enrich20,
-            },
-            columns_order=[
-                "symbol",
-                "company_name",
-                "sector",
-                "current_price",
-                "ltvi",
-                "stock_pe",
-                "pb_ratio",
-                "pronw",
-                "pnsps",
-                "roce",
-                "roe",
-                "ronw",
-                "ev_ebitda",
-                "peg_ratio",
-                "marking",
-                "debt_equity",
-                "pledged_pct",
-                "high_52w",
-                "low_52w",
-                "zone",
-            ],
-        )
+        if t_ana.open:
+            with st.expander("Screener.in Credentials (Optional — unlocks Promoter Pledged %)", expanded=False):
+                c1, c2 = st.columns(2)
+                sc_user = c1.text_input("Screener Email/Username", key="ltha_sc_user")
+                sc_pass = c2.text_input("Screener Password", type="password", key="ltha_sc_pass")
+            enrich20 = st.checkbox(
+                "Enrich Top 20 lowest LTVI stocks with official NSE 52W High/Low & Green/Red Zone",
+                value=True,
+                key="ltha_enrich20",
+            )
+            _render_generic_scanner(
+                "ltha",
+                "LTHA Fundamental Ranking",
+                user,
+                run_ltha_scan,
+                preset="nifty50",
+                preset_label="Load NIFTY50",
+                show_ref_date=False,
+                runner_kwargs={
+                    "username": sc_user or None,
+                    "password": sc_pass or None,
+                    "enrich_top20": enrich20,
+                },
+                columns_order=[
+                    "symbol",
+                    "company_name",
+                    "sector",
+                    "current_price",
+                    "ltvi",
+                    "stock_pe",
+                    "pb_ratio",
+                    "pronw",
+                    "pnsps",
+                    "roce",
+                    "roe",
+                    "ronw",
+                    "ev_ebitda",
+                    "peg_ratio",
+                    "marking",
+                    "debt_equity",
+                    "pledged_pct",
+                    "high_52w",
+                    "low_52w",
+                    "zone",
+                ],
+            )
     with t_hold:
-        render_holdings_tab(_make_strategy_cfg("ltha_equity", "LTHA Equity"), user)
+        if t_hold.open:
+            render_holdings_tab(_make_strategy_cfg("ltha_equity", "LTHA Equity"), user)
 
 
 def render_valuation_page(user: CurrentUser) -> None:
     st.title("Valuation Stocks Analysis", anchor=False)
-    t1, t2 = st.tabs(["Valuation Analysis", "Valuation Holdings"])
+    t1, t2 = st.tabs(
+        ["Valuation Analysis", "Valuation Holdings"],
+        key="tabs_valuation_stocks",
+        on_change="rerun",
+    )
     with t1:
-        render_fundamental_scanner_tab(user)
+        if t1.open:
+            render_fundamental_scanner_tab(user)
     with t2:
-        render_holdings_tab(_make_strategy_cfg("valuation_equity", "Valuation Stocks"), user)
+        if t2.open:
+            render_holdings_tab(_make_strategy_cfg("valuation_equity", "Valuation Stocks"), user)
 
 
 def render_post_rd_page(user: CurrentUser) -> None:
     st.title("Post RD Screener", anchor=False)
-    t_stk, t_etf, t_hold = st.tabs(["Post RD Stocks", "Post RD ETFs", "Post RD Holdings"])
+    t_stk, t_etf, t_hold = st.tabs(
+        ["Post RD Stocks", "Post RD ETFs", "Post RD Holdings"],
+        key="tabs_base_price_screener",
+        on_change="rerun",
+    )
     with t_stk:
-        _render_generic_scanner(
-            "bps_stocks",
-            "Post RD Base Price (Stocks)",
-            user,
-            run_post_rd_scan,
-            preset="nifty50",
-            preset_label="Load NIFTY50",
-        )
+        if t_stk.open:
+            _render_generic_scanner(
+                "bps_stocks",
+                "Post RD Base Price (Stocks)",
+                user,
+                run_post_rd_scan,
+                preset="nifty50",
+                preset_label="Load NIFTY50",
+            )
     with t_etf:
-        _render_generic_scanner(
-            "bps_etfs",
-            "Post RD Base Price (ETFs)",
-            user,
-            run_post_rd_scan,
-            preset="etf_shop",
-            preset_label="Load 30 ETFs",
-        )
+        if t_etf.open:
+            _render_generic_scanner(
+                "bps_etfs",
+                "Post RD Base Price (ETFs)",
+                user,
+                run_post_rd_scan,
+                preset="etf_shop",
+                preset_label="Load 30 ETFs",
+            )
     with t_hold:
-        render_holdings_tab(_make_strategy_cfg("post_rd_equity", "Post RD"), user)
+        if t_hold.open:
+            render_holdings_tab(_make_strategy_cfg("post_rd_equity", "Post RD"), user)
 
 
 def render_rsi_screener_page(user: CurrentUser) -> None:
     st.title("RSI Screener (NSE MCP)", anchor=False)
-    t1, t2 = st.tabs(["RSI Screener", "RSI Screener Holdings"])
+    t1, t2 = st.tabs(
+        ["RSI Screener", "RSI Screener Holdings"],
+        key="tabs_rsi_screener",
+        on_change="rerun",
+    )
     with t1:
-        rsi_len = st.number_input("RSI Period", min_value=5, max_value=50, value=14, key="guru_rsi_period")
-        _render_generic_scanner(
-            "rsi_screener",
-            "RSI Screener",
-            user,
-            run_rsi_screener_scan,
-            preset="nifty50",
-            preset_label="Load NIFTY50",
-            runner_kwargs={"rsi_period": int(rsi_len)},
-        )
+        if t1.open:
+            rsi_len = st.number_input("RSI Period", min_value=5, max_value=50, value=14, key="guru_rsi_period")
+            _render_generic_scanner(
+                "rsi_screener",
+                "RSI Screener",
+                user,
+                run_rsi_screener_scan,
+                preset="nifty50",
+                preset_label="Load NIFTY50",
+                runner_kwargs={"rsi_period": int(rsi_len)},
+            )
     with t2:
-        render_holdings_tab(_make_strategy_cfg("rsi_screener_equity", "RSI Screener"), user)
+        if t2.open:
+            render_holdings_tab(_make_strategy_cfg("rsi_screener_equity", "RSI Screener"), user)
 
 
 def render_technicals_page(user: CurrentUser) -> None:
     st.title("Technical Analysis", anchor=False)
     tabs = st.tabs(
-        ["DMA Analysis", "EMA Analysis", "GURU BUY", "Discounted Price (SMC)", "ETF Technicals"]
+        ["DMA Analysis", "EMA Analysis", "GURU BUY", "Discounted Price (SMC)", "ETF Technicals"],
+        key="tabs_technicals",
+        on_change="rerun",
     )
     with tabs[0]:
-        _render_generic_scanner(
-            "tech_dma",
-            "DMA Analysis",
-            user,
-            run_dma_scan,
-            preset="nifty50",
-            preset_label="Load NIFTY50",
-        )
+        if tabs[0].open:
+            _render_generic_scanner(
+                "tech_dma",
+                "DMA Analysis",
+                user,
+                run_dma_scan,
+                preset="nifty50",
+                preset_label="Load NIFTY50",
+            )
     with tabs[1]:
-        _render_generic_scanner(
-            "tech_ema",
-            "EMA Analysis",
-            user,
-            run_ema_scan,
-            preset="nifty50",
-            preset_label="Load NIFTY50",
-        )
+        if tabs[1].open:
+            _render_generic_scanner(
+                "tech_ema",
+                "EMA Analysis",
+                user,
+                run_ema_scan,
+                preset="nifty50",
+                preset_label="Load NIFTY50",
+            )
     with tabs[2]:
-        _render_generic_scanner(
-            "tech_guru_buy",
-            "GURU BUY (7x EMA2)",
-            user,
-            run_guru_buy_scan,
-            preset="nifty50",
-            preset_label="Load NIFTY50",
-        )
+        if tabs[2].open:
+            _render_generic_scanner(
+                "tech_guru_buy",
+                "GURU BUY (7x EMA2)",
+                user,
+                run_guru_buy_scan,
+                preset="nifty50",
+                preset_label="Load NIFTY50",
+            )
     with tabs[3]:
-        swing_sz = st.slider(
-            "SMC Swing Lookback Window",
-            min_value=10,
-            max_value=100,
-            value=50,
-            step=5,
-            key="smc_swing_slider",
-        )
-        _render_generic_scanner(
-            "tech_smc",
-            "SMC Discounted Price & FVG",
-            user,
-            run_smc_scan,
-            preset="nifty50",
-            preset_label="Load NIFTY50",
-            runner_kwargs={"swing_size": int(swing_sz)},
-        )
+        if tabs[3].open:
+            swing_sz = st.slider(
+                "SMC Swing Lookback Window",
+                min_value=10,
+                max_value=100,
+                value=50,
+                step=5,
+                key="smc_swing_slider",
+            )
+            _render_generic_scanner(
+                "tech_smc",
+                "SMC Discounted Price & FVG",
+                user,
+                run_smc_scan,
+                preset="nifty50",
+                preset_label="Load NIFTY50",
+                runner_kwargs={"swing_size": int(swing_sz)},
+            )
     with tabs[4]:
-        _render_generic_scanner(
-            "tech_etf",
-            "ETF 20-DMA Analysis",
-            user,
-            run_etf_dma_scan,
-            preset="etf_shop",
-            preset_label="Load 30 ETFs",
-        )
+        if tabs[4].open:
+            _render_generic_scanner(
+                "tech_etf",
+                "ETF 20-DMA Analysis",
+                user,
+                run_etf_dma_scan,
+                preset="etf_shop",
+                preset_label="Load 30 ETFs",
+            )
 
 
 def render_turtle_trading_page(user: CurrentUser) -> None:
     st.title("Turtle Trading", anchor=False)
-    t1, t2 = st.tabs(["55D Breakout / 20D Low Scanner", "Turtle Trading Holdings"])
+    t1, t2 = st.tabs(
+        ["55D Breakout / 20D Low Scanner", "Turtle Trading Holdings"],
+        key="tabs_turtle_trading",
+        on_change="rerun",
+    )
     with t1:
-        _render_generic_scanner(
-            "turtle_trading",
-            "Turtle Trading 55D/20D",
-            user,
-            run_turtle_scan,
-            preset="nifty50",
-            preset_label="Load NIFTY50",
-        )
+        if t1.open:
+            _render_generic_scanner(
+                "turtle_trading",
+                "Turtle Trading 55D/20D",
+                user,
+                run_turtle_scan,
+                preset="nifty50",
+                preset_label="Load NIFTY50",
+            )
     with t2:
-        render_holdings_tab(_make_strategy_cfg("turtle_equity", "Turtle Trading"), user)
+        if t2.open:
+            render_holdings_tab(_make_strategy_cfg("turtle_equity", "Turtle Trading"), user)
 
 
 # ── 💼 Portfolio Renderers ───────────────────────────────────────────────────────────────────
@@ -1394,10 +1485,11 @@ def render_my_holdings_page(user: CurrentUser) -> None:
         ("etf", "ETFs"),
         ("reits_invits", "REITs & InvITs"),
     ]
-    tabs = st.tabs([lbl for _, lbl in asset_tabs])
+    tabs = st.tabs([lbl for _, lbl in asset_tabs], key="tabs_my_holdings", on_change="rerun")
     for (atype, lbl), tab in zip(asset_tabs, tabs):
         with tab:
-            render_holdings_tab(_make_strategy_cfg(f"my_{atype}", f"My {lbl}"), user)
+            if tab.open:
+                render_holdings_tab(_make_strategy_cfg(f"my_{atype}", f"My {lbl}"), user)
 
 
 def render_broker_holdings_page(section_key: str, user: CurrentUser) -> None:
@@ -1410,10 +1502,11 @@ def render_broker_holdings_page(section_key: str, user: CurrentUser) -> None:
         (f"{prefix}_etf", "ETFs"),
         (f"{prefix}_reits_invits", "REITs & InvITs"),
     ]
-    tabs = st.tabs([lbl for _, lbl in asset_tabs])
+    tabs = st.tabs([lbl for _, lbl in asset_tabs], key=f"tabs_{section_key}", on_change="rerun")
     for (atype, lbl), tab in zip(asset_tabs, tabs):
         with tab:
-            render_holdings_tab(_make_strategy_cfg(atype, f"{nav_item.title} - {lbl}"), user)
+            if tab.open:
+                render_holdings_tab(_make_strategy_cfg(atype, f"{nav_item.title} - {lbl}"), user)
 
 
 def render_paiso_ka_jungle_page(user: CurrentUser) -> None:
@@ -1445,10 +1538,11 @@ def render_paiso_ka_jungle_page(user: CurrentUser) -> None:
                     st.success(f"Added PED '{clean}'.")
                     st.rerun()
 
-    tabs = st.tabs([label for _, label in peds])
+    tabs = st.tabs([label for _, label in peds], key="tabs_paiso_ka_jungle", on_change="rerun")
     for (slug, label), tab in zip(peds, tabs):
         with tab:
-            render_holdings_tab(_make_strategy_cfg(slug, label), user)
+            if tab.open:
+                render_holdings_tab(_make_strategy_cfg(slug, label), user)
 
 
 GURU_PAGE_RENDERERS: dict[str, Callable[[CurrentUser], None]] = {
