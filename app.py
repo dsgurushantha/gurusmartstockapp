@@ -126,13 +126,30 @@ with st.sidebar:
             st.logout()
 
 active_view = st.session_state.active_view
-main_slot = st.empty()
-if st.session_state.get("_last_rendered_view") != active_view:
-    # Clear the previous strategy's DOM subtree immediately so no faded shadow remains.
-    main_slot.empty()
-    st.session_state["_last_rendered_view"] = active_view
+stale_css_slot = st.empty()
+slot_0 = st.empty()
+slot_1 = st.empty()
 
-with main_slot.container(key=f"view_root_{active_view}"):
+last_view = st.session_state.get("_last_rendered_view")
+active_slot_idx = int(st.session_state.get("_active_slot_idx", 0))
+view_changed = last_view != active_view
+
+if view_changed:
+    stale_css_slot.markdown(
+        "<style>section[data-testid='stMain'] [data-stale='true']{display:none!important;}</style>",
+        unsafe_allow_html=True,
+    )
+    active_slot_idx = 1 - active_slot_idx
+    st.session_state["_active_slot_idx"] = active_slot_idx
+    st.session_state["_last_rendered_view"] = active_view
+    # Wipe the old page's slot and keep it empty so zero faded widgets remain.
+    (slot_1 if active_slot_idx == 0 else slot_0).empty()
+else:
+    stale_css_slot.empty()
+    (slot_1 if active_slot_idx == 0 else slot_0).empty()
+
+target_slot = slot_0 if active_slot_idx == 0 else slot_1
+with target_slot.container(key=f"view_root_{active_view}"):
     if active_view == "admin" and current_user.is_admin:
         render_admin_page(current_user)
     elif active_view == FUNDAMENTAL_STRATEGY.key:
