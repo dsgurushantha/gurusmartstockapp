@@ -58,10 +58,16 @@ with st.sidebar:
         if st.button("Log out", key="oidc_logout_btn", icon=":material/logout:", width="stretch"):
             st.logout()
 
-if st.session_state.active_view == "admin" and current_user.is_admin:
-    render_admin_page(current_user)
-else:
-    active_strategy = STRATEGY_BY_KEY.get(
-        st.session_state.active_view, STRATEGIES[0]
-    )
-    render_strategy_page(active_strategy, current_user)
+active_view = st.session_state.active_view
+main_slot = st.empty()
+if st.session_state.get("_last_rendered_view") != active_view:
+    # Clear the previous strategy's DOM subtree immediately so no faded shadow remains.
+    main_slot.empty()
+    st.session_state["_last_rendered_view"] = active_view
+
+with main_slot.container(key=f"view_root_{active_view}"):
+    if active_view == "admin" and current_user.is_admin:
+        render_admin_page(current_user)
+    else:
+        active_strategy = STRATEGY_BY_KEY.get(active_view, STRATEGIES[0])
+        render_strategy_page(active_strategy, current_user)

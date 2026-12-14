@@ -117,6 +117,14 @@ def test_app_multi_strategy_watchlist_refresh_and_holdings(tmp_path: Path) -> No
         assert not at.exception
         assert len(at.dataframe) == 1
 
+        # Switch back to NIFTY50 then to NIFTYLargeCap250 -> no leftover NIFTY50 dataframe
+        at.sidebar.button(key="nav_nifty50").click().run()
+        assert not at.exception
+        assert len(at.dataframe) >= 1
+        at.sidebar.button(key="nav_niftylargecap250").click().run()
+        assert not at.exception
+        assert len(at.dataframe) == 0
+
         # New session automatically restores NIFTY50 saved snapshot & watchlist
         at_new = AppTest.from_file(app_path, default_timeout=10).run()
         assert not at_new.exception

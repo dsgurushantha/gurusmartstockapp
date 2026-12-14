@@ -177,6 +177,53 @@ def _filter_results(
     return sort_results_default(filtered)
 
 
+def _db_cache_scope() -> str:
+    url = storage.get_database_url()
+    return f"pg:{hash(url)}" if url else f"sqlite:{storage.DEFAULT_DB_PATH}"
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _cached_list_snapshots(
+    profile: str, user_id: str, _scope: str
+) -> list[dict[str, object]]:
+    return storage.list_snapshots(profile=profile, user_id=user_id)
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _cached_list_holding_buys(
+    strategy_title: str, user_id: str, _scope: str
+) -> list[dict[str, object]]:
+    return storage.list_holding_buys(strategy_title, user_id=user_id)
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _cached_list_holding_sells(
+    strategy_title: str, user_id: str, _scope: str
+) -> list[dict[str, object]]:
+    return storage.list_holding_sells(strategy_title, user_id=user_id)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _cached_sample_lookup(sample_path_str: str) -> dict[str, str]:
+    path = Path(sample_path_str)
+    if not path.exists():
+        return {}
+    lookup: dict[str, str] = {}
+    try:
+        for item in file_parser.parse_uploaded_file(path.name, path.read_bytes()):
+            if item.company_name:
+                lookup[item.symbol] = item.company_name
+    except Exception:
+        pass
+    return lookup
+
+
+def _invalidate_db_caches() -> None:
+    _cached_list_snapshots.clear()
+    _cached_list_holding_buys.clear()
+    _cached_list_holding_sells.clear()
+
+
 def _ensure_strategy_state(
     strategy: StrategyConfig, user: CurrentUser
 ) -> dict[str, object]:
@@ -185,10 +232,11 @@ def _ensure_strategy_state(
     )
     state_key = f"{user.user_id}::{strategy.key}"
     if state_key not in state_map:
-        watchlist = storage.load_watchlist(strategy.title, user_id=user.user_id)
-        snapshot = storage.load_latest_snapshot(
-            profile=strategy.title, user_id=user.user_id
-        )
+        with st.spinner(f"Loading {strategy.title}..."):
+            watchlist = storage.load_watchlist(strategy.title, user_id=user.user_id)
+            snapshot = storage.load_latest_snapshot(
+                profile=strategy.title, user_id=user.user_id
+            )
 
         results: list[nse_client.StockQuoteResult] = []
         parsed: list[file_parser.StockInput] = []
@@ -282,6 +330,7 @@ def _run_nse_fetch_and_persist(
         last_trading_date=last_trading_date,
         user_id=user.user_id,
     )
+    _invalidate_db_caches()
 
     s_state["results"] = fetched
     s_state["last_trading_date"] = last_trading_date
@@ -430,6 +479,7 @@ def render_screener_tab(strategy: StrategyConfig, user: CurrentUser) -> None:
                     last_trading_date=s_state.get("last_trading_date"),  # type: ignore[arg-type]
                     user_id=user.user_id,
                 )
+                _invalidate_db_caches()
                 s_state["status_label"] = (
                     f"Saved snapshot #{saved_id} at {datetime.now().strftime('%d %b %Y %H:%M:%S')}"
                 )
@@ -457,8 +507,8 @@ def render_screener_tab(strategy: StrategyConfig, user: CurrentUser) -> None:
             _run_nse_fetch_and_persist(strategy, s_state, user)
             all_results = s_state["results"]  # type: ignore[assignment]
 
-        saved_snapshots = storage.list_snapshots(
-            profile=strategy.title, user_id=user.user_id
+        saved_snapshots = _cached_list_snapshots(
+            strategy.title, user.user_id, _db_cache_scope()
         )
         if saved_snapshots:
             hist_exp = st.expander(
@@ -510,6 +560,7 @@ def render_screener_tab(strategy: StrategyConfig, user: CurrentUser) -> None:
                             icon=":material/delete:",
                         ):
                             storage.delete_snapshot(int(chosen_id))
+                            _invalidate_db_caches()
                             st.toast("Snapshot deleted.", icon=":material/delete:")
                             st.rerun()
 
@@ -739,6 +790,7 @@ def render_screener_tab(strategy: StrategyConfig, user: CurrentUser) -> None:
                         last_trading_date=last_trading_date,
                         user_id=user.user_id,
                     )
+                    _invalidate_db_caches()
                     s_state["results"] = updated
                     s_state["last_trading_date"] = last_trading_date
                     s_state["status_label"] = (
@@ -840,16 +892,10 @@ def _build_symbol_lookup(
     strategy: StrategyConfig, user: CurrentUser
 ) -> dict[str, tuple[str, float | None]]:
     """Build symbol -> (company_name, current_price) lookup from screener & sample CSV."""
-    lookup: dict[str, tuple[str, float | None]] = {}
-    if strategy.sample_path.exists():
-        try:
-            for item in file_parser.parse_uploaded_file(
-                strategy.sample_path.name, strategy.sample_path.read_bytes()
-            ):
-                if item.company_name:
-                    lookup[item.symbol] = (item.company_name, None)
-        except Exception:
-            pass
+    lookup: dict[str, tuple[str, float | None]] = {
+        sym: (comp, None)
+        for sym, comp in _cached_sample_lookup(str(strategy.sample_path)).items()
+    }
 
     s_state = _ensure_strategy_state(strategy, user)
     for res in s_state.get("results", []):  # type: ignore[attr-defined]
@@ -864,8 +910,9 @@ def render_holdings_tab(strategy: StrategyConfig, user: CurrentUser) -> None:
         f"Track your {strategy.title} positions — add BUY entries and record SELL transactions based on the screener recommendations."
     )
 
-    buys = storage.list_holding_buys(strategy.title, user_id=user.user_id)
-    sells = storage.list_holding_sells(strategy.title, user_id=user.user_id)
+    scope = _db_cache_scope()
+    buys = _cached_list_holding_buys(strategy.title, user.user_id, scope)
+    sells = _cached_list_holding_sells(strategy.title, user.user_id, scope)
     lookup = _build_symbol_lookup(strategy, user)
 
     prices_cache: dict[str, dict[str, object]] = st.session_state.setdefault(
@@ -1060,6 +1107,7 @@ def render_holdings_tab(strategy: StrategyConfig, user: CurrentUser) -> None:
                     notes=buy_notes,
                     user_id=user.user_id,
                 )
+                _invalidate_db_caches()
                 st.success(f"Saved BUY entry for {clean_sym}.")
                 st.rerun()
             except ValueError as err:
@@ -1180,6 +1228,7 @@ def render_holdings_tab(strategy: StrategyConfig, user: CurrentUser) -> None:
                         notes=sell_notes,
                         user_id=user.user_id,
                     )
+                    _invalidate_db_caches()
                     st.success(f"Recorded SELL transaction for {selected_buy['symbol']}.")
                     st.rerun()
                 except ValueError as err:
@@ -1236,6 +1285,7 @@ def render_holdings_tab(strategy: StrategyConfig, user: CurrentUser) -> None:
                         key=f"del_buy_btn_{k}",
                     ):
                         storage.delete_holding_buy(int(del_buy_id), user_id=user.user_id)
+                        _invalidate_db_caches()
                         st.toast("BUY entry deleted.", icon=":material/delete:")
                         st.rerun()
             if sells:
@@ -1256,6 +1306,7 @@ def render_holdings_tab(strategy: StrategyConfig, user: CurrentUser) -> None:
                         key=f"del_sell_btn_{k}",
                     ):
                         storage.delete_holding_sell(int(del_sell_id), user_id=user.user_id)
+                        _invalidate_db_caches()
                         st.toast("SELL transaction deleted.", icon=":material/delete:")
                         st.rerun()
 
