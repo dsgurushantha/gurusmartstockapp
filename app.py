@@ -233,7 +233,7 @@ def _render_active_banner(view_key: str) -> None:
             "Inspect database backend, OIDC session state, and per-user persisted workspace totals.",
             ["Admin", storage.get_backend_name(), "Multi-User"],
             category="ADMINISTRATION",
-            theme="theme-portfolio",
+            theme="theme-login",
         )
     elif view_key == FUNDAMENTAL_STRATEGY.key:
         render_hero_banner(
@@ -249,10 +249,10 @@ def _render_active_banner(view_key: str) -> None:
             theme, cat, badges = "theme-portfolio", "PORTFOLIO & HOLDINGS", ["Holdings", "NSE Live P&L", "Persisted"]
         elif view_key in ("etf_strategy", "reverse_db", "etf_shop"):
             theme, cat, badges = "theme-etf", "ETF STRATEGIES", ["NSE MCP", "20/124 DMA", "SRTV"]
-        elif view_key in ("ltha", "valuation_stocks"):
+        elif view_key in ("ltha", "valuation_stocks", "guru_smart_business", "base_price_screener"):
             theme, cat, badges = "theme-fundamental", "LONG-TERM & VALUATION", ["Screener.in", "LTVI", "NSE 52W"]
-        elif nav.group == "current":
-            theme, cat, badges = "theme-guru", "CURRENT STRATEGIES", ["NSE MCP", "NSE 52W", "Holdings"]
+        elif nav.group == "current" or view_key in ("bullish_candle", "heikin_ashi", "general_strategy", "turtle_trading"):
+            theme, cat, badges = "theme-guru", "QUANT & BREAKOUT", ["NSE MCP", "NSE 52W", "Holdings"]
         else:
             theme, cat, badges = "theme-tech", "STRATEGY SCANNER", ["NSE MCP", "NSE Official", "Holdings"]
         render_hero_banner(nav.title, nav.description, badges, category=cat, theme=theme)

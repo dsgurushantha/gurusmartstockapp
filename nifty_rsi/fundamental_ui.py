@@ -14,7 +14,7 @@ from nifty_rsi.auth import CurrentUser
 from nifty_rsi.fundamental_aggregator import FundamentalAggregator
 from nifty_rsi.fundamental_models import StockData
 from nifty_rsi.strategies import StrategyConfig, _invalidate_db_caches, render_holdings_tab
-from nifty_rsi.ui_theme import style_scanner_dataframe
+from nifty_rsi.ui_theme import render_fundamental_charts, style_scanner_dataframe
 
 FUNDAMENTAL_STRATEGY = StrategyConfig(
     key="fundamental_scanner",
@@ -561,6 +561,7 @@ def render_fundamental_scanner_tab(user: CurrentUser) -> None:
 
         filtered_results = _filter_fundamental_results(results, search_q, filter_choice)
         df_filtered = _stocks_to_dataframe(filtered_results)
+        render_fundamental_charts(df_filtered, "fund")
 
         selected_sym: str | None = st.session_state.get("fund_selected_symbol")
         if selected_sym and selected_sym not in df_filtered["Symbol"].tolist():

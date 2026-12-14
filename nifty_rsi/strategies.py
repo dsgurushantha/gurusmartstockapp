@@ -17,6 +17,11 @@ import streamlit as st
 
 from nifty_rsi import file_parser, nse_client, storage
 from nifty_rsi.auth import CurrentUser
+from nifty_rsi.ui_theme import (
+    render_admin_activity_chart,
+    render_portfolio_charts,
+    render_rsi_pulse_charts,
+)
 
 SAMPLE_DIR = Path(__file__).resolve().parent.parent / "sample_data"
 TABLE_COLUMNS = [
@@ -672,6 +677,7 @@ def render_screener_tab(strategy: StrategyConfig, user: CurrentUser) -> None:
 
         filtered_results = _filter_results(all_results, search_query, signal_filter)
         display_df = _results_to_dataframe(filtered_results)
+        render_rsi_pulse_charts(display_df, k)
         styled_display = display_df.style.map(_style_alert_column, subset=["Alert"])
 
         # Reserved container directly on top of the table for NSE Chart, TradingView, Screener.in buttons
@@ -866,22 +872,27 @@ def render_screener_tab(strategy: StrategyConfig, user: CurrentUser) -> None:
                         "dataset": {"source": price_source},
                         "xAxis": {"type": "category"},
                         "yAxis": {"type": "value", "scale": True},
+                        "dataZoom": [{"type": "inside"}],
                         "series": [
                             {
                                 "name": "Close",
                                 "type": "line",
+                                "smooth": True,
+                                "areaStyle": {"opacity": 0.14},
                                 "encode": {"x": "date", "y": "close"},
                                 "showSymbol": False,
                             },
                             {
                                 "name": "EMA10",
                                 "type": "line",
+                                "smooth": True,
                                 "encode": {"x": "date", "y": "ema10"},
                                 "showSymbol": False,
                             },
                             {
                                 "name": "EMA20",
                                 "type": "line",
+                                "smooth": True,
                                 "encode": {"x": "date", "y": "ema20"},
                                 "showSymbol": False,
                             },
@@ -899,10 +910,13 @@ def render_screener_tab(strategy: StrategyConfig, user: CurrentUser) -> None:
                         "dataset": {"source": rsi_source},
                         "xAxis": {"type": "category"},
                         "yAxis": {"type": "value", "min": 0, "max": 100},
+                        "dataZoom": [{"type": "inside"}],
                         "series": [
                             {
                                 "name": "RSI",
                                 "type": "line",
+                                "smooth": True,
+                                "areaStyle": {"opacity": 0.16},
                                 "encode": {"x": "date", "y": "rsi"},
                                 "showSymbol": False,
                                 "markLine": {
@@ -1447,6 +1461,7 @@ def render_holdings_tab(
     if buys or sells:
         st.markdown(_portfolio_banner_html(strategy.title, snap), unsafe_allow_html=True)
         st.markdown(_portfolio_kpi_strip_html(snap), unsafe_allow_html=True)
+        render_portfolio_charts(per_symbol, k)
 
         with st.container(horizontal=True, vertical_alignment="center"):
             refresh_clicked = st.button(
@@ -2029,6 +2044,7 @@ def render_admin_page(user: CurrentUser) -> None:
         st.subheader("Per-user persisted data summary", anchor=False)
         users_summary = storage.list_all_users_summary()
         if users_summary:
+            render_admin_activity_chart(users_summary)
             st.dataframe(
                 pd.DataFrame(users_summary),
                 hide_index=True,

@@ -58,11 +58,20 @@ def require_user() -> CurrentUser:
         )
 
     if not getattr(st.user, "is_logged_in", False):
-        st.title("Sign in to RSI & EMA Tracker", anchor=False)
-        st.caption(
-            "Sign in with your account to access your saved stock lists, NSE snapshots, and holdings."
+        from nifty_rsi.ui_theme import render_hero_banner
+
+        render_hero_banner(
+            "GURU Smart Stock Platform",
+            "Sign in with Google to access your personalized NSE MCP scanners, Screener.in fundamentals, and Holdings Vault.",
+            ["NSE MCP Live", "Screener.in Ratios", "Locked-Base Vault"],
+            category="WELCOME",
+            theme="theme-login",
         )
-        if st.button("Sign in", type="primary", icon=":material/login:", key="oidc_login_btn"):
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Technical Trackers", "RSI + EMA 10/20", "NIFTY50 · NEXT50 · LargeCap250", border=True)
+        c2.metric("GURU Strategy Suite", "21 Strategies", "Darvas · POM · ETF Shop · LTHA", border=True)
+        c3.metric("Portfolio Vault", "Multi-Asset", "Profit Booking & FIFO Tracking", border=True)
+        if st.button("Sign in", type="primary", icon=":material/login:", key="oidc_login_btn", width="stretch"):
             st.login()
         st.stop()
 

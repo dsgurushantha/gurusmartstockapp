@@ -27,7 +27,7 @@ from nifty_rsi.strategies import (
     _invalidate_db_caches,
     render_holdings_tab,
 )
-from nifty_rsi.ui_theme import style_scanner_dataframe
+from nifty_rsi.ui_theme import render_strategy_pulse_charts, style_scanner_dataframe
 from nifty_rsi.strategy_engines import (
     DEFAULT_BANKNIFTY_SYMBOLS,
     DEFAULT_ETF_SHOP_SYMBOLS,
@@ -554,6 +554,7 @@ def _render_generic_scanner(
         sel_sym = st.session_state.get(sel_state_key)
         if sel_sym and "symbol" in df_show.columns and sel_sym not in df_show["symbol"].tolist():
             sel_sym = None
+        render_strategy_pulse_charts(df_show, scan_key, title)
         _render_links_bar(sel_sym, scan_key)
 
         evt = st.dataframe(
