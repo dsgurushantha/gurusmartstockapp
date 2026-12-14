@@ -928,6 +928,17 @@ def _build_symbol_lookup(
     s_state = _ensure_strategy_state(strategy, user)
     for res in s_state.get("results", []):  # type: ignore[attr-defined]
         lookup[res.symbol] = (res.company_name, res.current_price)
+
+    # Also incorporate cached Fundamental Scanner results when available.
+    fund_results = (
+        st.session_state.get("fundamental_scanner_state", {})
+        .get(user.user_id, {})
+        .get("results", [])
+    )
+    for item in fund_results:
+        sym = getattr(item, "symbol", None)
+        if sym:
+            lookup[sym] = (getattr(item, "company_name", sym), getattr(item, "current_price", None))
     return lookup
 
 

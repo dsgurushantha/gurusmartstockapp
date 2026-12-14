@@ -58,9 +58,61 @@ def test_fetch_batch_recovers_transient_failures(monkeypatch) -> None:
 
     monkeypatch.setattr(NSEClient, "fetch_stock_metrics", fake_fetch_stock_metrics)
     monkeypatch.setattr("nifty_rsi.nse_client.time.sleep", lambda _s: None)
+    monkeypatch.setattr("nifty_rsi.nse_mcp_client.fetch_technical_bundle", lambda *_a, **_kw: {})
 
     results = NSEClient().fetch_batch(stocks, rsi_period=14, max_workers=8)
     assert len(results) == 3
     assert all(r.error is None for r in results)
     assert attempts["TECHM"] == 2
     assert results[1].rsi == 61.07
+
+
+def test_fetch_batch_uses_nse_mcp_primary_and_fallback(monkeypatch) -> None:
+    import pandas as pd
+
+    stocks = [StockInput("RELIANCE", "Reliance Industries Limited"), StockInput("FALLBACK")]
+    dates = pd.date_range("2026-10-01", periods=30, freq="B")
+    mcp_df = pd.DataFrame(
+        {
+            "Open": [1000.0 + i for i in range(30)],
+            "High": [1005.0 + i for i in range(30)],
+            "Low": [995.0 + i for i in range(30)],
+            "Close": [1000.0 + i * 2.0 for i in range(30)],
+            "Volume": [10000.0 for _ in range(30)],
+        },
+        index=dates,
+    )
+
+    monkeypatch.setattr(
+        "nifty_rsi.nse_mcp_client.fetch_technical_bundle",
+        lambda *_a, **_kw: {
+            "RELIANCE": {
+                "quote": {"symbol": "RELIANCE", "close": 1060.0, "date": "2026-11-12"},
+                "df": mcp_df,
+                "actions": [],
+                "week52": None,
+            }
+        },
+    )
+
+    fallback_called: list[str] = []
+
+    def fake_fallback(self, stock: StockInput, rsi_period: int = 14) -> StockQuoteResult:
+        fallback_called.append(stock.symbol)
+        return StockQuoteResult(
+            symbol=stock.symbol,
+            company_name="Fallback Co",
+            current_price=500.0,
+            rsi=55.0,
+            ema10=495.0,
+            ema20=490.0,
+        )
+
+    monkeypatch.setattr(NSEClient, "fetch_stock_metrics", fake_fallback)
+
+    results = NSEClient().fetch_batch(stocks, rsi_period=14, max_workers=4)
+    assert [r.symbol for r in results] == ["RELIANCE", "FALLBACK"]
+    assert results[0].company_name == "Reliance Industries Limited"
+    assert results[0].current_price == 1060.0
+    assert results[0].rsi is not None
+    assert fallback_called == ["FALLBACK"]

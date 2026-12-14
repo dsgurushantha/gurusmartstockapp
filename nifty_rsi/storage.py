@@ -197,6 +197,18 @@ def init_db(db_path: Path | None = None, db_url: str | None = None) -> None:
                 created_at TEXT NOT NULL
             )
             """,
+            f"""
+            CREATE TABLE IF NOT EXISTS fundamental_snapshots (
+                id {pk_def},
+                user_id TEXT NOT NULL DEFAULT '{DEFAULT_USER_ID}',
+                strategy TEXT NOT NULL DEFAULT 'Fundamental Scanner',
+                name TEXT NOT NULL,
+                source_filename TEXT,
+                created_at TEXT NOT NULL,
+                stock_count INTEGER NOT NULL,
+                rows_json TEXT NOT NULL
+            )
+            """,
         ]
         for stmt in statements:
             _execute(conn, is_pg, stmt)
@@ -241,6 +253,10 @@ def init_db(db_path: Path | None = None, db_url: str | None = None) -> None:
             """
             CREATE INDEX IF NOT EXISTS idx_holdings_sells_user_strategy
                 ON holdings_sells (user_id, strategy, sell_date DESC, id DESC)
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS idx_fund_snapshots_user_strategy
+                ON fundamental_snapshots (user_id, strategy, id DESC)
             """,
         ]
         for idx_stmt in index_statements:
@@ -806,3 +822,74 @@ def list_all_users_summary(
         _ensure(str(row["user_id"]))["sell_txns"] = int(row["cnt"])
 
     return sorted(users.values(), key=lambda d: str(d["user_id"]))
+
+
+# ---------------------------------------------------------------------------
+# Fundamental Scanner Snapshots Persistence
+# ---------------------------------------------------------------------------
+
+
+def save_fundamental_scan(
+    rows: list[dict[str, object]],
+    strategy: str = "Fundamental Scanner",
+    name: str | None = None,
+    source_filename: str | None = None,
+    user_id: str = DEFAULT_USER_ID,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> int:
+    """Persist Fundamental Scanner results for a user and return the snapshot id."""
+    init_db(db_path=db_path, db_url=db_url)
+    now_iso = datetime.now().isoformat(timespec="seconds")
+    clean_name = (name or "").strip() or f"Fundamental Scan ({now_iso})"
+    rows_json = json.dumps(rows, default=str)
+
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        snap_id = _insert_returning_id(
+            conn,
+            is_pg,
+            """
+            INSERT INTO fundamental_snapshots
+                (user_id, strategy, name, source_filename, created_at, stock_count, rows_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (user_id, strategy, clean_name, source_filename, now_iso, len(rows), rows_json),
+        )
+    return snap_id
+
+
+def load_latest_fundamental_scan(
+    strategy: str = "Fundamental Scanner",
+    user_id: str = DEFAULT_USER_ID,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> dict[str, object] | None:
+    """Load the most recent saved Fundamental Scanner snapshot for a user."""
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        row = _execute(
+            conn,
+            is_pg,
+            """
+            SELECT id, name, source_filename, created_at, stock_count, rows_json
+            FROM fundamental_snapshots
+            WHERE user_id = ? AND strategy = ?
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (user_id, strategy),
+        ).fetchone()
+    if row is None:
+        return None
+    try:
+        rows = json.loads(row["rows_json"])
+    except Exception:
+        rows = []
+    return {
+        "id": int(row["id"]),
+        "name": row["name"],
+        "source_filename": row["source_filename"],
+        "created_at": row["created_at"],
+        "stock_count": int(row["stock_count"]),
+        "rows": rows,
+    }

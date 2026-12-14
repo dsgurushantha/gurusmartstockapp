@@ -264,8 +264,9 @@ class NSEClient:
         rsi_period: int = 14,
         max_workers: int = 8,
         progress_callback: Callable[[int, int, StockQuoteResult], None] | None = None,
+        prefer_mcp: bool = True,
     ) -> list[StockQuoteResult]:
-        """Fetch adjusted bars and compute indicators in parallel with automatic recovery pass."""
+        """Fetch NSE bars via official NSE MCP first, with NSE charting API fallback."""
         total = len(stocks)
         if total == 0:
             return []
@@ -273,18 +274,119 @@ class NSEClient:
         results: list[StockQuoteResult | None] = [None] * total
         completed = 0
 
-        with ThreadPoolExecutor(max_workers=min(max_workers, total)) as executor:
-            future_to_idx = {
-                executor.submit(self.fetch_stock_metrics, stock, rsi_period): idx
-                for idx, stock in enumerate(stocks)
-            }
-            for future in as_completed(future_to_idx):
-                idx = future_to_idx[future]
-                res = future.result()
-                results[idx] = res
-                completed += 1
-                if progress_callback is not None:
-                    progress_callback(completed, total, res)
+        if prefer_mcp:
+            try:
+                from nifty_rsi import nse_mcp_client
+
+                symbols = [s.symbol for s in stocks]
+                bundle = nse_mcp_client.fetch_technical_bundle(symbols, days=365)
+                missing_name_syms = [
+                    s.symbol
+                    for s in stocks
+                    if s.symbol in bundle and (not s.company_name or s.company_name == s.symbol)
+                ]
+                official_names: dict[str, str] = {}
+                if missing_name_syms:
+                    try:
+                        with ThreadPoolExecutor(
+                            max_workers=min(max_workers, len(missing_name_syms))
+                        ) as ex:
+                            fut_map = {
+                                ex.submit(self.lookup_company_name, sym): sym
+                                for sym in missing_name_syms
+                            }
+                            for fut in as_completed(fut_map):
+                                sym = fut_map[fut]
+                                try:
+                                    resolved = fut.result()
+                                except Exception:
+                                    resolved = None
+                                if resolved:
+                                    official_names[sym] = resolved
+                    except Exception:
+                        pass
+
+                for idx, stock in enumerate(stocks):
+                    item = bundle.get(stock.symbol)
+                    if not item:
+                        continue
+                    df_ohlc = item["df"]
+                    hist_df = pd.DataFrame(
+                        {
+                            "date": [ts.date() for ts in df_ohlc.index],
+                            "close": df_ohlc["Close"].astype(float).tolist(),
+                        }
+                    )
+                    if len(hist_df) < 20:
+                        continue
+                    quote = item.get("quote") or {}
+                    q_close = quote.get("close")
+                    q_date_raw = quote.get("date")
+                    if q_close is not None and q_date_raw:
+                        try:
+                            q_date = pd.to_datetime(q_date_raw).date()
+                            q_val = float(str(q_close).replace(",", ""))
+                            last_date = hist_df.iloc[-1]["date"]
+                            if q_date > last_date and q_val > 0:
+                                hist_df = pd.concat(
+                                    [
+                                        hist_df,
+                                        pd.DataFrame([{"date": q_date, "close": q_val}]),
+                                    ],
+                                    ignore_index=True,
+                                )
+                        except Exception:
+                            pass
+
+                    current_price = round(float(hist_df.iloc[-1]["close"]), 2)
+                    metrics, enriched = extract_latest_metrics(hist_df, rsi_period=rsi_period)
+                    alert_signal = detect_current_candle_ema_crossover(enriched)
+                    history_records: list[dict[str, object]] = [
+                        {
+                            "date": row["date"].isoformat(),
+                            "close": round(float(row["close"]), 2),
+                            "rsi": None if pd.isna(row["rsi"]) else round(float(row["rsi"]), 2),
+                            "ema10": None if pd.isna(row["ema10"]) else round(float(row["ema10"]), 2),
+                            "ema20": None if pd.isna(row["ema20"]) else round(float(row["ema20"]), 2),
+                        }
+                        for _, row in enriched.tail(90).iterrows()
+                    ]
+                    company_name = (
+                        stock.company_name
+                        if (stock.company_name and stock.company_name != stock.symbol)
+                        else official_names.get(stock.symbol, stock.symbol)
+                    )
+                    res = StockQuoteResult(
+                        symbol=stock.symbol,
+                        company_name=company_name,
+                        current_price=current_price,
+                        rsi=metrics["rsi"],
+                        ema10=metrics["ema10"],
+                        ema20=metrics["ema20"],
+                        alert=alert_signal,
+                        history=history_records,
+                    )
+                    results[idx] = res
+                    completed += 1
+                    if progress_callback is not None:
+                        progress_callback(completed, total, res)
+            except Exception:
+                pass
+
+        pending_indices = [idx for idx, res in enumerate(results) if res is None]
+        if pending_indices:
+            with ThreadPoolExecutor(max_workers=min(max_workers, len(pending_indices))) as executor:
+                future_to_idx = {
+                    executor.submit(self.fetch_stock_metrics, stocks[idx], rsi_period): idx
+                    for idx in pending_indices
+                }
+                for future in as_completed(future_to_idx):
+                    idx = future_to_idx[future]
+                    res = future.result()
+                    results[idx] = res
+                    completed += 1
+                    if progress_callback is not None:
+                        progress_callback(completed, total, res)
 
         failed_indices = [
             idx for idx, res in enumerate(results) if res is not None and res.error is not None

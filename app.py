@@ -5,6 +5,7 @@ from __future__ import annotations
 import streamlit as st
 
 from nifty_rsi.auth import require_user
+from nifty_rsi.fundamental_ui import FUNDAMENTAL_STRATEGY, render_fundamental_page
 from nifty_rsi.strategies import (
     STRATEGIES,
     STRATEGY_BY_KEY,
@@ -39,6 +40,19 @@ with st.sidebar:
                         st.session_state.active_view = strategy.key
                         st.rerun()
 
+        with st.expander("Fundamental Scanner", expanded=True):
+            is_fund = st.session_state.active_view == FUNDAMENTAL_STRATEGY.key
+            if st.button(
+                FUNDAMENTAL_STRATEGY.title,
+                key=f"nav_{FUNDAMENTAL_STRATEGY.key}",
+                icon=":material/analytics:",
+                type="primary" if is_fund else "secondary",
+                width="stretch",
+            ):
+                if not is_fund:
+                    st.session_state.active_view = FUNDAMENTAL_STRATEGY.key
+                    st.rerun()
+
     if current_user.is_admin:
         is_admin_view = st.session_state.active_view == "admin"
         if st.button(
@@ -68,6 +82,8 @@ if st.session_state.get("_last_rendered_view") != active_view:
 with main_slot.container(key=f"view_root_{active_view}"):
     if active_view == "admin" and current_user.is_admin:
         render_admin_page(current_user)
+    elif active_view == FUNDAMENTAL_STRATEGY.key:
+        render_fundamental_page(current_user)
     else:
         active_strategy = STRATEGY_BY_KEY.get(active_view, STRATEGIES[0])
         render_strategy_page(active_strategy, current_user)
