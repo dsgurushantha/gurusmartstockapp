@@ -165,6 +165,21 @@ class NSEClient:
             f"NSE API request failed after {self.max_retries} attempts: {last_exc}"
         )
 
+    def lookup_company_name(self, symbol: str) -> str | None:
+        """Resolve an NSE equity symbol's official company name via NSE charting masters."""
+        clean = symbol.strip().upper()
+        if not clean:
+            return None
+        meta_payload = self._get_json(
+            SYMBOLS_DYNAMIC_URL, params={"symbol": clean, "segment": "EQ"}
+        )
+        items = meta_payload.get("data") or []
+        entry = _select_equity_entry(clean, items)
+        if entry is None:
+            return None
+        desc = str(entry.get("description") or "").strip()
+        return desc or None
+
     def fetch_stock_metrics(
         self, stock: StockInput, rsi_period: int = 14, lookback_days: int = 365
     ) -> StockQuoteResult:

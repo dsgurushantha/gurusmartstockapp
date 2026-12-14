@@ -101,8 +101,11 @@ def test_app_multi_strategy_watchlist_refresh_and_holdings(tmp_path: Path) -> No
         assert len(snaps) == 2
         assert snaps[0]["last_trading_date"] == "2026-12-11"
 
-        # Add a BUY entry in Holdings tab
-        at.text_input(key="buy_symbol_nifty50").set_value("TCS")
+        # Add a BUY entry in Holdings tab -> verify Company Name auto-fills when Symbol is entered
+        at.text_input(key="buy_symbol_nifty50").set_value("TCS").run()
+        assert not at.exception
+        assert at.text_input(key="buy_company_nifty50").value == "TCS Limited"
+
         at.number_input(key="buy_price_nifty50").set_value(2600.0)
         at.number_input(key="buy_qty_nifty50").set_value(5.0)
         at.button(key="save_buy_btn_nifty50").click().run()
@@ -111,6 +114,7 @@ def test_app_multi_strategy_watchlist_refresh_and_holdings(tmp_path: Path) -> No
         buys = storage.list_holding_buys("NIFTY50 RSI & EMA", db_path=temp_db)
         assert len(buys) == 1
         assert buys[0]["symbol"] == "TCS"
+        assert buys[0]["company_name"] == "TCS Limited"
 
         # Check Admin Overview page renders user summary cleanly
         at.sidebar.button(key="nav_admin").click().run()

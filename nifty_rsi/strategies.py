@@ -218,6 +218,34 @@ def _cached_sample_lookup(sample_path_str: str) -> dict[str, str]:
     return lookup
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def _cached_nse_company_name(symbol: str) -> str:
+    """Resolve an NSE equity company name via NSE API (cached for 1 hour)."""
+    clean = symbol.strip().upper()
+    if not clean:
+        return ""
+    try:
+        return nse_client.NSEClient(timeout=(3, 5), max_retries=1).lookup_company_name(clean) or ""
+    except Exception:
+        return ""
+
+
+def _resolve_company_name(
+    symbol: str, lookup: dict[str, tuple[str, float | None]]
+) -> str:
+    clean = symbol.strip().upper()
+    if not clean:
+        return ""
+    local_match = lookup.get(clean, ("", None))[0]
+    if local_match:
+        return local_match
+    for strat in STRATEGIES:
+        comp = _cached_sample_lookup(str(strat.sample_path)).get(clean, "")
+        if comp:
+            return comp
+    return _cached_nse_company_name(clean)
+
+
 def _invalidate_db_caches() -> None:
     _cached_list_snapshots.clear()
     _cached_list_holding_buys.clear()
@@ -1049,16 +1077,21 @@ def render_holdings_tab(strategy: StrategyConfig, user: CurrentUser) -> None:
         )
         col_left, col_right = st.columns(2)
         with col_left:
+            st.session_state.setdefault(f"buy_company_{k}", "")
             buy_symbol_raw = st.text_input(
                 "Symbol *",
                 placeholder="e.g. RELIANCE",
                 key=f"buy_symbol_{k}",
             )
             clean_sym = buy_symbol_raw.strip().upper()
-            auto_comp = lookup.get(clean_sym, ("", None))[0] if clean_sym else ""
+            last_sym_key = f"_last_autofilled_sym_{k}"
+            if clean_sym != st.session_state.get(last_sym_key, ""):
+                resolved_comp = _resolve_company_name(clean_sym, lookup) if clean_sym else ""
+                st.session_state[f"buy_company_{k}"] = resolved_comp
+                st.session_state[last_sym_key] = clean_sym
+
             buy_company = st.text_input(
                 "Company Name",
-                value=auto_comp,
                 placeholder="Auto-filled when symbol is entered · editable",
                 key=f"buy_company_{k}",
             )
@@ -1100,7 +1133,7 @@ def render_holdings_tab(strategy: StrategyConfig, user: CurrentUser) -> None:
                 storage.add_holding_buy(
                     strategy=strategy.title,
                     symbol=clean_sym,
-                    company_name=buy_company or auto_comp or clean_sym,
+                    company_name=buy_company or _resolve_company_name(clean_sym, lookup) or clean_sym,
                     buy_price=float(buy_price),
                     buy_qty=float(buy_qty),
                     buy_date=buy_date.isoformat(),
