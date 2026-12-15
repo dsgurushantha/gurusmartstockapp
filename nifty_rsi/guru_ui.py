@@ -133,6 +133,7 @@ _COOL_COOL_TABLE_COLS: list[str] = [
     "week52_high_date",
     "week52_high",
     "pct_from_52w_high",
+    "zone",
     "high_364_date",
     "ref_date",
     "source",
@@ -1460,8 +1461,19 @@ def render_cool_cool_page(user: CurrentUser) -> None:
         on_change="rerun",
     )
 
+    def _with_zone(r: dict[str, Any]) -> dict[str, Any]:
+        if r.get("zone"):
+            return r
+        lo_dt, hi_dt = r.get("week52_low_date"), r.get("week52_high_date")
+        z = (
+            "🟢 GREEN ZONE"
+            if (lo_dt and hi_dt and str(lo_dt) > str(hi_dt))
+            else ("🔴 RED ZONE" if (lo_dt and hi_dt) else "—")
+        )
+        return {**r, "zone": z}
+
     def _render_car_qualified_section(ok_rows: list[dict[str, Any]]) -> None:
-        qual = [r for r in ok_rows if r.get("car_rating") == "Buy/Average Out"]
+        qual = [_with_zone(r) for r in ok_rows if r.get("car_rating") == "Buy/Average Out"]
         with st.container(border=True):
             render_section_emblem_header(
                 f'CAR Qualified Stocks — "Buy/Average Out" ({len(qual)})',
@@ -1547,7 +1559,7 @@ def render_cool_cool_page(user: CurrentUser) -> None:
             key="cool_cool_filter_mode",
             label_visibility="collapsed",
         )
-        out = list(rows)
+        out = [_with_zone(r) for r in rows]
         if mode == "🏆 Final List (Bull + CAR Buy)":
             out = [
                 r

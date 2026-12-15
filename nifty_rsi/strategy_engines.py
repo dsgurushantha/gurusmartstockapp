@@ -1745,6 +1745,11 @@ def run_cool_cool_scan(
 
         pct_above_52w_low = _r2(((cur_px - w52_lo) * 100.0) / w52_lo) if (w52_lo and w52_lo > 0) else None
         pct_from_52w_high = _r2(((cur_px - w52_hi) * 100.0) / w52_hi) if (w52_hi and w52_hi > 0) else None
+        zone = (
+            "🟢 GREEN ZONE"
+            if (w52_lo_dt and w52_hi_dt and str(w52_lo_dt) > str(w52_hi_dt))
+            else ("🔴 RED ZONE" if (w52_lo_dt and w52_hi_dt) else "—")
+        )
 
         pw_mask = (df.index.date >= wk_start) & (df.index.date <= wk_end)
         pw_df = df[pw_mask]
@@ -1779,6 +1784,7 @@ def run_cool_cool_scan(
                 "week52_high_date": w52_hi_dt,
                 "week52_high": w52_hi,
                 "pct_from_52w_high": pct_from_52w_high,
+                "zone": zone,
                 "prev_week_high": pwh,
                 "prev_week_high_date": pwh_date,
                 "pct_diff_prev_wk_high": pct_diff_pwh,

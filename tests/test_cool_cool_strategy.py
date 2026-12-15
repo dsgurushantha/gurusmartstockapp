@@ -124,6 +124,7 @@ def test_run_cool_cool_scan_columns_52w_and_sorting() -> None:
         "week52_high_date",
         "week52_high",
         "pct_from_52w_high",
+        "zone",
     }
     assert required_keys.issubset(rows[0].keys())
     assert rows[0]["output"] == "🟢 BULL PHASE"
@@ -131,6 +132,9 @@ def test_run_cool_cool_scan_columns_52w_and_sorting() -> None:
     assert rows[0]["car_buy_start_date"] is not None
     assert rows[0]["week52_low"] == 92.0
     assert rows[0]["week52_high"] == 130.0
+    # BULLNEW: low=2026-11-20 > high=2026-11-05 -> GREEN ZONE; BULLOLD: low=2026-03-10 < high=2026-11-05 -> RED ZONE
+    assert rows[0]["zone"] == "🟢 GREEN ZONE"
+    assert rows[1]["zone"] == "🔴 RED ZONE"
 
     by_sym = {r["symbol"]: r for r in rows}
     assert by_sym["BEARSTK"]["output"] == "🔴 BEAR PHASE"
@@ -145,6 +149,9 @@ def test_nifty100_preset_icons_persistence_and_cool_ui(tmp_path: Path) -> None:
     assert len(parsed) == 100
     assert parsed[0].symbol == "VEDL"
     assert "DIVISLAB" in {s.symbol for s in parsed}
+
+    from nifty_rsi.guru_ui import _COOL_COOL_TABLE_COLS
+    assert "zone" in _COOL_COOL_TABLE_COLS
 
     for icon_name in ("icon_cool.jpg", "icon_holdings.jpg", "icon_strategy.jpg", "icon_fundamental.jpg", "icon_rsi.jpg"):
         assert (Path("static") / icon_name).is_file(), f"Missing generated tab icon: {icon_name}"
