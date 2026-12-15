@@ -269,3 +269,18 @@ def test_nifty100_preset_icons_persistence_and_cool_ui(tmp_path: Path) -> None:
         assert "CAR Qualified Stocks" in md_blob
         assert "Upcoming CAR Buy Date" in md_blob
         assert "```" not in md_blob
+
+        df_by_key = {d.key: d.value for d in at.dataframe}
+        assert "cool_cool_qual_df" in df_by_key
+        assert list(df_by_key["cool_cool_qual_df"]["symbol"]) == ["IOC"]
+        assert "car_buy_price" in df_by_key["cool_cool_qual_df"].columns
+
+        assert "cool_cool_upcoming_df" in df_by_key
+        up_df = df_by_key["cool_cool_upcoming_df"]
+        assert list(up_df["symbol"]) == ["WIPRO"]
+        up_cols = list(up_df.columns)
+        assert up_cols.index("yet_to_come_in") == up_cols.index("pct_change") + 1
+        assert list(up_df["yet_to_come_in"]) == ["⏳ 2 Days"]
+
+        assert "cool_cool_df" in df_by_key
+        assert set(df_by_key["cool_cool_df"]["symbol"]) == {"IOC", "WIPRO"}

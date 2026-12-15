@@ -1557,11 +1557,18 @@ def render_cool_cool_page(user: CurrentUser) -> None:
             if not upcoming:
                 st.info("No stocks are currently projected to enter 'Buy/Average Out' within the next 5 trading days.")
             else:
+                u1, u2, u3 = st.columns(3)
+                fast_12 = sum(1 for r in upcoming if int(r.get("car_yet_to_come_days") or 99) <= 2)
+                mid_35 = len(upcoming) - fast_12
+                u1.metric("⏳ Upcoming (Next 5 Days)", len(upcoming), border=True)
+                u2.metric("⚡ Imminent (1–2 Days)", fast_12, border=True)
+                u3.metric("🔔 Watchlist (3–5 Days)", mid_35, border=True)
                 df_up = pd.DataFrame(upcoming)
+                # Put 'Yet to come in' prominently right after pct_change while keeping every other column intact
                 up_cols = []
                 for c in _COOL_COOL_TABLE_COLS:
                     up_cols.append(c)
-                    if c == "car_buy_start_date":
+                    if c == "pct_change":
                         up_cols.append("yet_to_come_in")
                 df_up_show = df_up[[c for c in up_cols if c in df_up.columns]]
 
@@ -1663,6 +1670,35 @@ def render_cool_cool_page(user: CurrentUser) -> None:
 
     with t1:
         if t1.open:
+            cool_state = _ensure_guru_state("cool_cool", user, preset="nifty100")
+            c_rows = [r for r in (cool_state.get("results") or []) if not r.get("error")]
+            if (
+                c_rows
+                and any("car_yet_to_come_days" not in r for r in c_rows)
+                and not st.session_state.get("cool_cool_migrated_5d")
+            ):
+                st.session_state["cool_cool_migrated_5d"] = True
+                syms_up = [str(r["symbol"]) for r in c_rows if r.get("symbol")]
+                if syms_up:
+                    with st.spinner("Upgrading saved COOL COOL snapshot with CAR BUY Price, Zone & Upcoming 5D forecast..."):
+                        fresh_rows = run_cool_cool_scan(
+                            syms_up,
+                            name_hints={
+                                str(r["symbol"]): str(r.get("company_name") or r["symbol"])
+                                for r in c_rows
+                                if r.get("symbol")
+                            },
+                        )
+                    if fresh_rows:
+                        storage.save_fundamental_scan(
+                            rows=fresh_rows,
+                            strategy="cool_cool",
+                            name=f"GURU COOL COOL STRATEGY ({datetime.now().strftime('%d %b %H:%M')})",
+                            source_filename=cool_state.get("source_filename"),
+                            user_id=user.user_id,
+                        )
+                        _invalidate_db_caches()
+                        cool_state["results"] = fresh_rows
             _render_generic_scanner(
                 "cool_cool",
                 "GURU COOL COOL STRATEGY",

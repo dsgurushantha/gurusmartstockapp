@@ -692,7 +692,23 @@ def fetch_multi_ohlcv(
                     "company_name": None,
                     "source": "NSE MCP",
                 }
-        # Fallback if a symbol is missing OR has fewer than 200 bars on a multi-quarter lookback
+        # Retry any symbols skipped if an MCP chunk hit a transient disconnect before Charting fallback
+        missing_mcp = [s for s in syms if s not in out]
+        if missing_mcp:
+            time.sleep(1.0)
+            for i in range(0, len(missing_mcp), _BULK_CHUNK):
+                chunk = missing_mcp[i : i + _BULK_CHUNK]
+                bundle = fetch_technical_bundle(chunk, end=end, days=days)
+                for sym, item in bundle.items():
+                    out[sym] = {
+                        "df": item["df"],
+                        "quote": item.get("quote"),
+                        "actions": item.get("actions") or [],
+                        "week52": item.get("week52"),
+                        "company_name": None,
+                        "source": "NSE MCP",
+                    }
+        # Fallback if a symbol is still missing OR has fewer than 200 bars on a multi-quarter lookback
         min_bars_expected = 200 if days >= 450 else 0
         fallback_syms = [
             s for s in syms if s not in out or (min_bars_expected and len(out[s]["df"]) < min_bars_expected)
