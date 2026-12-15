@@ -2,9 +2,44 @@
 
 from __future__ import annotations
 
+import importlib
+import sys
+
 import streamlit as st
 
+
+def _refresh_stale_submodules() -> None:
+    """Reload cached nifty_rsi submodules if Streamlit Cloud hot-pulled new code in-process."""
+    checks = (
+        ("nifty_rsi.nse_mcp_client", "fetch_multi_ohlcv", None),
+        ("nifty_rsi.strategy_engines", "compute_car_rating", None),
+        ("nifty_rsi.ui_theme", "inject_view_tab_icons", ("_UI_THEME_BUILD", "2026-12-15-v4")),
+        ("nifty_rsi.strategies", "render_strategy_page", None),
+        ("nifty_rsi.fundamental_ui", "render_fundamental_page", None),
+        ("nifty_rsi.guru_ui", "render_cool_cool_page", None),
+    )
+    needs_reload = False
+    for mod_name, attr, ver_pair in checks:
+        mod = sys.modules.get(mod_name)
+        if mod is None:
+            continue
+        if not hasattr(mod, attr):
+            needs_reload = True
+            break
+        if ver_pair is not None and getattr(mod, ver_pair[0], None) != ver_pair[1]:
+            needs_reload = True
+            break
+    if needs_reload:
+        for mod_name, _, _ in checks:
+            mod = sys.modules.get(mod_name)
+            if mod is not None:
+                importlib.reload(mod)
+
+
+_refresh_stale_submodules()
+
 from nifty_rsi import storage
+from nifty_rsi import ui_theme as _ui_theme
 from nifty_rsi.auth import require_user
 from nifty_rsi.fundamental_ui import FUNDAMENTAL_STRATEGY, render_fundamental_page
 from nifty_rsi.guru_ui import GURU_NAV_BY_KEY, GURU_NAV_ITEMS, GURU_PAGE_RENDERERS
@@ -14,12 +49,13 @@ from nifty_rsi.strategies import (
     render_admin_page,
     render_strategy_page,
 )
-from nifty_rsi.ui_theme import (
-    inject_global_theme,
-    inject_view_tab_icons,
-    render_hero_banner,
-    render_sidebar_brand,
-)
+
+if not hasattr(_ui_theme, "inject_view_tab_icons"):
+    importlib.reload(_ui_theme)
+inject_global_theme = _ui_theme.inject_global_theme
+inject_view_tab_icons = getattr(_ui_theme, "inject_view_tab_icons", lambda *_a, **_kw: None)
+render_hero_banner = _ui_theme.render_hero_banner
+render_sidebar_brand = _ui_theme.render_sidebar_brand
 from nifty_rsi.table_pinning import install_pinned_dataframe, install_stale_notice
 
 st.set_page_config(

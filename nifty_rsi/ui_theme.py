@@ -11,9 +11,10 @@ import pandas as pd
 import streamlit as st
 
 _STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+_UI_THEME_BUILD = "2026-12-15-v4"
 
 
-@lru_cache(maxsize=8)
+@lru_cache(maxsize=32)
 def _load_static_data_uri(filename: str) -> str:
     """Return a cached base64 data URI for a static asset, or empty string if absent."""
     path = _STATIC_DIR / filename
