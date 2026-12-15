@@ -270,6 +270,10 @@ def test_nifty100_preset_icons_persistence_and_cool_ui(tmp_path: Path) -> None:
         assert "Upcoming CAR Buy Date" in md_blob
         assert "```" not in md_blob
 
+        info_blob = "\n".join(i.value for i in at.info)
+        assert "Upcoming Stocks (Next 5 Days)" in info_blob
+        assert "WIPRO (⏳ 2 Days)" in info_blob
+
         df_by_key = {d.key: d.value for d in at.dataframe}
         assert "cool_cool_qual_df" in df_by_key
         assert list(df_by_key["cool_cool_qual_df"]["symbol"]) == ["IOC"]
