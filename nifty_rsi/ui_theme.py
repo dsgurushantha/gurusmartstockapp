@@ -775,6 +775,13 @@ def _dma_cell_style(val: object) -> str:
     return "color: #0369a1; font-weight: 700;"
 
 
+def _yet_to_come_style(val: object) -> str:
+    s = str(val or "").strip()
+    if "day" in s.lower():
+        return "background-color: rgba(245, 158, 11, 0.20); color: #b45309; font-weight: 800;"
+    return "color: #64748b;"
+
+
 def style_scanner_dataframe(df: pd.DataFrame):
     """Apply crisp color badges & numeric illumination to scanner tables while preserving raw values."""
     if df is None or df.empty or len(df) > 600:
@@ -886,6 +893,12 @@ def style_scanner_dataframe(df: pd.DataFrame):
     dma_cols = [c for c in clean_df.columns if c.lower() in {"dma50", "dma100", "dma200"}]
     if dma_cols:
         styler = styler.map(_dma_cell_style, subset=dma_cols)
+
+    if "yet_to_come_in" in clean_df.columns:
+        styler = styler.map(_yet_to_come_style, subset=["yet_to_come_in"])
+
+    if "car_buy_price" in clean_df.columns:
+        styler = styler.map(_low_accent_style, subset=["car_buy_price"])
 
     return styler
 

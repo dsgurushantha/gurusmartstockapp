@@ -123,6 +123,7 @@ _COOL_COOL_TABLE_COLS: list[str] = [
     "diff_from_200_dma",
     "output",
     "car_rating",
+    "car_buy_price",
     "car_buy_start_date",
     "prev_week_high",
     "prev_week_high_date",
@@ -182,7 +183,9 @@ def _build_strategy_col_config(df: pd.DataFrame) -> dict[str, Any]:
         "diff_from_200_dma": st.column_config.NumberColumn("Diff from 200 DMA %", format="%+.2f%%"),
         "output": st.column_config.TextColumn("Output", width="small"),
         "car_rating": st.column_config.TextColumn("CAR Rating", width="medium"),
-        "car_buy_start_date": st.column_config.TextColumn("CAR Buy Start Date", width="small"),
+        "car_buy_price": st.column_config.NumberColumn("CAR BUY Price (₹)", format="₹%.2f"),
+        "car_buy_start_date": st.column_config.TextColumn("CAR BUY Start Date", width="small"),
+        "yet_to_come_in": st.column_config.TextColumn("Yet to come in", width="small"),
         "high_364_date": st.column_config.TextColumn("364D High Date", width="small"),
         "cmp_minus_dma20": st.column_config.NumberColumn("CMP - 20 DMA", format="₹%+.2f"),
         "pct_vs_dma20": st.column_config.NumberColumn("% vs 20 DMA", format="%+.2f%%"),
@@ -675,13 +678,14 @@ def _render_generic_scanner(
 
     # Build export dataframe cleanly from valid rows first
     clean_base_rows = ok_rows if ok_rows else results
+    hidden_internal = {"error", "car_yet_to_come_days", "yet_to_come_in"}
     df_all_base = pd.DataFrame(clean_base_rows)
     if columns_order and not df_all_base.empty:
         c_ord = [c for c in columns_order if c in df_all_base.columns]
-        c_ext = [c for c in df_all_base.columns if c not in c_ord and c != "error"]
+        c_ext = [c for c in df_all_base.columns if c not in c_ord and c not in hidden_internal]
         export_full_df = df_all_base[c_ord + c_ext]
     elif not df_all_base.empty:
-        export_full_df = df_all_base[[c for c in df_all_base.columns if c != "error"]]
+        export_full_df = df_all_base[[c for c in df_all_base.columns if c not in hidden_internal]]
     else:
         export_full_df = df_all_base
 
@@ -831,10 +835,10 @@ def _render_generic_scanner(
 
         if columns_order:
             cols = [c for c in columns_order if c in df.columns]
-            extra = [c for c in df.columns if c not in cols and c != "error"]
+            extra = [c for c in df.columns if c not in cols and c not in hidden_internal]
             df_show = df[cols + extra]
         else:
-            cols = [c for c in df.columns if c != "error"]
+            cols = [c for c in df.columns if c not in hidden_internal]
             df_show = df[cols]
 
         sel_state_key = f"{scan_key}_sel_sym"
@@ -1486,8 +1490,7 @@ def render_cool_cool_page(user: CurrentUser) -> None:
 
             df_q = pd.DataFrame(qual)
             c_ord = [c for c in _COOL_COOL_TABLE_COLS if c in df_q.columns]
-            c_ext = [c for c in df_q.columns if c not in c_ord and c != "error"]
-            df_q_show = df_q[c_ord + c_ext]
+            df_q_show = df_q[c_ord]
 
             q_sel_key = "cool_cool_qual_sel_sym"
             q_sel = st.session_state.get(q_sel_key)
@@ -1530,6 +1533,79 @@ def render_cool_cool_page(user: CurrentUser) -> None:
                     icon=":material/table_view:",
                     key="cool_cool_qual_xlsx",
                 )
+
+        upcoming = [
+            _with_zone(r)
+            for r in ok_rows
+            if r.get("car_yet_to_come_days") is not None and 1 <= int(r["car_yet_to_come_days"]) <= 5
+        ]
+        upcoming.sort(
+            key=lambda r: (
+                int(r.get("car_yet_to_come_days") or 99),
+                -date.fromisoformat(str(r["week52_low_date"])).toordinal()
+                if r.get("week52_low_date")
+                else 0,
+                str(r.get("symbol") or ""),
+            )
+        )
+        with st.container(border=True):
+            render_section_emblem_header(
+                f"Upcoming CAR Buy Date — Yet to Come Within Next 5 Days ({len(upcoming)})",
+                "Stocks above their cumulative average curve projected to trigger 'Buy/Average Out' within 1 to 5 trading sessions if current price holds.",
+                icon_file="icon_strategy.jpg",
+            )
+            if not upcoming:
+                st.info("No stocks are currently projected to enter 'Buy/Average Out' within the next 5 trading days.")
+            else:
+                df_up = pd.DataFrame(upcoming)
+                up_cols = []
+                for c in _COOL_COOL_TABLE_COLS:
+                    up_cols.append(c)
+                    if c == "car_buy_start_date":
+                        up_cols.append("yet_to_come_in")
+                df_up_show = df_up[[c for c in up_cols if c in df_up.columns]]
+
+                up_sel_key = "cool_cool_upcoming_sel_sym"
+                up_sel = st.session_state.get(up_sel_key)
+                if up_sel and up_sel not in df_up_show["symbol"].tolist():
+                    up_sel = None
+                _render_links_bar(up_sel, "cool_cool_upcoming")
+
+                evt_up = st.dataframe(
+                    style_scanner_dataframe(df_up_show),
+                    column_config=_build_strategy_col_config(df_up_show),
+                    width="stretch",
+                    hide_index=True,
+                    on_select="rerun",
+                    selection_mode="single-row",
+                    key="cool_cool_upcoming_df",
+                    alt="Stocks where CAR Buy Date is projected within the next 5 trading days",
+                )
+                sel_up_rows = evt_up.selection.rows if evt_up and getattr(evt_up, "selection", None) else []
+                if sel_up_rows:
+                    picked_up = str(df_up_show.iloc[sel_up_rows[0]]["symbol"])
+                    if picked_up != st.session_state.get(up_sel_key):
+                        st.session_state[up_sel_key] = picked_up
+                        st.rerun()
+
+                ts_up = datetime.now().strftime("%Y%m%d_%H%M")
+                with st.container(horizontal=True, vertical_alignment="center"):
+                    st.download_button(
+                        "Export Upcoming 5D CSV",
+                        data=df_up_show.to_csv(index=False).encode("utf-8"),
+                        file_name=f"cool_cool_upcoming_5d_{ts_up}.csv",
+                        mime="text/csv",
+                        icon=":material/download:",
+                        key="cool_cool_up_csv",
+                    )
+                    st.download_button(
+                        "Export Upcoming 5D XLSX",
+                        data=_to_excel(df_up_show, "Upcoming_5D"),
+                        file_name=f"cool_cool_upcoming_5d_{ts_up}.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        icon=":material/table_view:",
+                        key="cool_cool_up_xlsx",
+                    )
 
     def _cool_filter(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         render_cool_cool_highlights(rows, "cool_cool")

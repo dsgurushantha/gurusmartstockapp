@@ -1621,24 +1621,27 @@ def run_ltha_scan(
 
 def compute_car_rating(
     df: pd.DataFrame, ref_date: Optional[date] = None
-) -> Tuple[str, Optional[str], Optional[str]]:
-    """Compute Cumulative Average Rule (CAR) Rating and Buy-Start Date matching the GTT sheet.
+) -> Tuple[str, Optional[str], Optional[str], Optional[float], Optional[int]]:
+    """Compute Cumulative Average Rule (CAR) Rating, Buy-Start Date, Buy Price & 5-Day Forecast.
 
     Finds ``high_date`` = date of the maximum daily ``High`` over ``[ref_date - 364d, ref_date]``
     (fallback ``ref_date - 30d``), slices daily ``Close`` from ``high_date..ref_date``, builds the
     expanding cumulative average, and checks whether the latest 10 trading days' cumulative
     averages are strictly rising day-over-day.
 
-    Returns ``(rating, high_364_date, car_buy_start_date)`` where ``car_buy_start_date`` is the
-    first date of the current unbroken ``Buy/Average Out`` streak (or ``None`` otherwise).
+    When not yet ``Buy/Average Out``, simulates holding the current closing price for 1..5
+    upcoming trading sessions to detect whether ``Buy/Average Out`` will trigger within the
+    next 5 trading days (``yet_to_come_days`` in ``1..5``).
+
+    Returns ``(rating, high_364_date, car_buy_start_date, car_buy_price, yet_to_come_days)``.
     """
     if df is None or df.empty or "Close" not in df.columns or "High" not in df.columns:
-        return "Short History", None, None
+        return "Short History", None, None, None, None
 
     rd = ref_date or df.index[-1].date()
     d = _clip_history(df, rd)
     if d.empty:
-        return "Short History", None, None
+        return "Short History", None, None, None, None
 
     w_start = rd - timedelta(days=364)
     raw_high = d[d.index.date >= w_start]
@@ -1650,29 +1653,52 @@ def compute_car_rating(
         high_date = rd - timedelta(days=30)
 
     closes = d[d.index.date >= high_date]["Close"].dropna().astype(float)
-    if len(closes) < 10:
-        return "Short History", high_date.isoformat(), None
+    if closes.empty:
+        return "Short History", high_date.isoformat(), None, None, None
 
+    close_vals = closes.tolist()
     cum_avgs = closes.expanding().mean().tolist()
     close_dates = [pd.Timestamp(ts).date().isoformat() for ts in closes.index]
 
-    def _is_buy_at(idx: int) -> bool:
+    def _is_buy_at(avgs: List[float], idx: int) -> bool:
         if idx < 9:
             return False
-        # Strict 10-day rising expanding cumulative average: cum_avg[idx] > ... > cum_avg[idx-9] > 0
+        # Strict 10-day rising expanding cumulative average: avgs[idx] > ... > avgs[idx-9] > 0
         return (
-            cum_avgs[idx - 9] > 0.0
-            and all(cum_avgs[j] > cum_avgs[j - 1] for j in range(idx - 8, idx + 1))
+            avgs[idx - 9] > 0.0
+            and all(avgs[j] > avgs[j - 1] for j in range(idx - 8, idx + 1))
         )
 
     last_idx = len(cum_avgs) - 1
-    if not _is_buy_at(last_idx):
-        return "Avoid/Hold", high_date.isoformat(), None
+    if len(close_vals) >= 10 and _is_buy_at(cum_avgs, last_idx):
+        start_idx = last_idx
+        while start_idx - 1 >= 9 and _is_buy_at(cum_avgs, start_idx - 1):
+            start_idx -= 1
+        return (
+            "Buy/Average Out",
+            high_date.isoformat(),
+            close_dates[start_idx],
+            _r2(close_vals[start_idx]),
+            None,
+        )
 
-    start_idx = last_idx
-    while start_idx - 1 >= 9 and _is_buy_at(start_idx - 1):
-        start_idx -= 1
-    return "Buy/Average Out", high_date.isoformat(), close_dates[start_idx]
+    rating = "Short History" if len(close_vals) < 10 else "Avoid/Hold"
+
+    # Forward simulation over next 1..5 sessions at current closing price
+    sim_avgs = list(cum_avgs)
+    running_sum = sum(close_vals)
+    count = len(close_vals)
+    cur_close = close_vals[-1]
+    yet_to_come_days: Optional[int] = None
+    for day_offset in range(1, 6):
+        running_sum += cur_close
+        count += 1
+        sim_avgs.append(running_sum / count)
+        if _is_buy_at(sim_avgs, len(sim_avgs) - 1):
+            yet_to_come_days = day_offset
+            break
+
+    return rating, high_date.isoformat(), None, None, yet_to_come_days
 
 
 def run_cool_cool_scan(
@@ -1728,7 +1754,10 @@ def run_cool_cool_scan(
         )
         output = "🟢 BULL PHASE" if is_bull_phase else "🔴 BEAR PHASE"
 
-        car_rating, high_364_date, car_buy_start_date = compute_car_rating(df, rd)
+        car_rating, high_364_date, car_buy_start_date, car_buy_price, yet_days = compute_car_rating(df, rd)
+        yet_to_come_in = (
+            f"⏳ {yet_days} Day" if yet_days == 1 else (f"⏳ {yet_days} Days" if yet_days else "—")
+        )
 
         if off and off.get("week52_high") and off.get("week52_low"):
             w52_hi = off["week52_high"]
@@ -1777,7 +1806,10 @@ def run_cool_cool_scan(
                 "diff_from_200_dma": diff_200,
                 "output": output,
                 "car_rating": car_rating,
+                "car_buy_price": car_buy_price,
                 "car_buy_start_date": car_buy_start_date,
+                "car_yet_to_come_days": yet_days,
+                "yet_to_come_in": yet_to_come_in,
                 "week52_low": w52_lo,
                 "week52_low_date": w52_lo_dt,
                 "pct_above_52w_low": pct_above_52w_low,
