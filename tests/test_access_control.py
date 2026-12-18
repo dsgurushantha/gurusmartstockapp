@@ -316,3 +316,38 @@ def test_upsert_access_grant_postgres_sql_has_no_untyped_null_params(tmp_path: P
     assert gid == 99
     assert executed_sqls
     assert all("IS NOT NULL" not in sql for sql in executed_sqls)
+
+
+
+def test_install_themed_echarts_survives_module_reload() -> None:
+    """Verify st.echarts_chart wrapper never breaks with TypeError after importlib.reload."""
+    import importlib
+    import streamlit as st
+    from nifty_rsi import ui_theme
+
+    calls: list[tuple[object, dict]] = []
+
+    def _dummy_echarts(spec, *, width="stretch", height="content", theme="streamlit", renderer="canvas", alt=None):
+        calls.append((spec, {"theme": theme, "renderer": renderer, "alt": alt}))
+        return "ok"
+
+    orig_attr = getattr(st, "_guru_orig_echarts_chart", None)
+    orig_chart = st.echarts_chart
+    try:
+        if hasattr(st, "_guru_orig_echarts_chart"):
+            delattr(st, "_guru_orig_echarts_chart")
+        st.echarts_chart = _dummy_echarts
+        ui_theme.install_themed_echarts()
+        importlib.reload(ui_theme)
+        ui_theme.install_themed_echarts()
+        res = st.echarts_chart({"xAxis": {"type": "category"}, "yAxis": {"type": "value"}, "series": []})
+        assert res == "ok"
+        assert len(calls) == 1
+        assert calls[0][1]["theme"] is None
+        assert calls[0][1]["renderer"] == "svg"
+    finally:
+        st.echarts_chart = orig_chart
+        if orig_attr is not None:
+            st._guru_orig_echarts_chart = orig_attr
+        elif hasattr(st, "_guru_orig_echarts_chart"):
+            delattr(st, "_guru_orig_echarts_chart")

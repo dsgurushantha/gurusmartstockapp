@@ -11,7 +11,7 @@ import pandas as pd
 import streamlit as st
 
 _STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
-_UI_THEME_BUILD = "2026-12-15-v4"
+_UI_THEME_BUILD = "2026-12-18-v5"
 
 
 @lru_cache(maxsize=32)
@@ -2237,22 +2237,47 @@ def _apply_echarts_theme(spec: dict, is_dark: bool) -> dict:
     return out
 
 
-_ORIG_ECHARTS_CHART = None
-
-
 def install_themed_echarts() -> None:
-    """Install idempotent wrapper on st.echarts_chart so charts look sharp in Dark and Light modes."""
-    global _ORIG_ECHARTS_CHART
-    current = st.echarts_chart
-    if getattr(current, "_guru_themed", False):
+    """Install reload-safe wrapper on st.echarts_chart so charts look sharp in Dark and Light modes."""
+    import inspect
+
+    orig = getattr(st, "_guru_orig_echarts_chart", None)
+    if orig is None:
+        cur = st.echarts_chart
+        if getattr(cur, "_guru_orig_fn", None) is not None:
+            orig = cur._guru_orig_fn
+        elif not getattr(cur, "_guru_themed", False):
+            orig = cur
+        elif getattr(cur, "__closure__", None):
+            for cell in cur.__closure__:
+                val = cell.cell_contents
+                if callable(val) and not getattr(val, "_guru_themed", False):
+                    orig = val
+                    break
+        if orig is None:
+            return
+        st._guru_orig_echarts_chart = orig  # type: ignore[attr-defined]
+
+    if getattr(st.echarts_chart, "_guru_themed_ver", None) == _UI_THEME_BUILD:
         return
-    _ORIG_ECHARTS_CHART = current
+
+    try:
+        accepted_params = set(inspect.signature(orig).parameters.keys())
+    except Exception:
+        accepted_params = {"spec", "theme", "renderer", "width", "height", "key", "on_select", "selection_mode", "alt"}
 
     def _themed_echarts_chart(spec, *args, **kwargs):
         styled = _apply_echarts_theme(spec, _is_dark_mode()) if isinstance(spec, dict) else spec
-        kwargs["theme"] = None
-        kwargs.setdefault("renderer", "svg")
-        return _ORIG_ECHARTS_CHART(styled, *args, **kwargs)
+        call_kwargs = dict(kwargs)
+        if "theme" in accepted_params:
+            call_kwargs["theme"] = None
+        if "renderer" in accepted_params:
+            call_kwargs.setdefault("renderer", "svg")
+        if accepted_params:
+            call_kwargs = {k: v for k, v in call_kwargs.items() if k in accepted_params}
+        return orig(styled, *args, **kwargs if not accepted_params else call_kwargs)
 
     _themed_echarts_chart._guru_themed = True  # type: ignore[attr-defined]
+    _themed_echarts_chart._guru_themed_ver = _UI_THEME_BUILD  # type: ignore[attr-defined]
+    _themed_echarts_chart._guru_orig_fn = orig  # type: ignore[attr-defined]
     st.echarts_chart = _themed_echarts_chart

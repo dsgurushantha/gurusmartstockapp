@@ -16,7 +16,7 @@ def _refresh_stale_submodules() -> None:
         ("nifty_rsi.auth", "logout_active_session", None),
         ("nifty_rsi.nse_mcp_client", "fetch_multi_ohlcv", None),
         ("nifty_rsi.strategy_engines", "compute_car_rating", None),
-        ("nifty_rsi.ui_theme", "inject_view_tab_icons", ("_UI_THEME_BUILD", "2026-12-15-v4")),
+        ("nifty_rsi.ui_theme", "inject_view_tab_icons", ("_UI_THEME_BUILD", "2026-12-18-v5")),
         ("nifty_rsi.strategies", "render_strategy_page", None),
         ("nifty_rsi.fundamental_ui", "render_fundamental_page", None),
         ("nifty_rsi.guru_ui", "render_cool_cool_page", None),
