@@ -276,3 +276,43 @@ def test_app_oidc_strict_allowlist_and_admin_revoke_flow(tmp_path: Path) -> None
         at_revoked.run()
         assert not at_revoked.exception
         assert at_revoked.button(key="oidc_denied_logout_btn")
+
+
+
+def test_upsert_access_grant_postgres_sql_has_no_untyped_null_params(tmp_path: Path) -> None:
+    """Verify SQL sent under PostgreSQL backend never uses untyped `%s IS NOT NULL` placeholders."""
+    from contextlib import contextmanager
+
+    executed_sqls: list[str] = []
+
+    class _FakeCursor:
+        def fetchone(self):
+            return {"id": 99}
+
+    class _FakePGConn:
+        pass
+
+    def _fake_execute(conn, is_pg, sql, params=()):
+        executed_sqls.append(storage._adapt_sql(sql, True))
+        return _FakeCursor()
+
+    @contextmanager
+    def _fake_session(db_path=None, db_url=None):
+        yield _FakePGConn(), True
+
+    with (
+        patch.object(storage, "init_db"),
+        patch.object(storage, "_db_session", _fake_session),
+        patch.object(storage, "_execute", _fake_execute),
+    ):
+        gid = access_control.grant_access(
+            email="dsgurushanthahuf@gmail.com",
+            mobile="8618542648",
+            display_name="Guru HUF",
+            duration_plan="15_days",
+            allowed_pages=["*"],
+            notes="READ Access",
+        )["id"]
+    assert gid == 99
+    assert executed_sqls
+    assert all("IS NOT NULL" not in sql for sql in executed_sqls)
