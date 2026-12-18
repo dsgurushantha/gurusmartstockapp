@@ -15,7 +15,7 @@ from urllib.parse import quote
 import pandas as pd
 import streamlit as st
 
-from nifty_rsi import file_parser, nse_client, storage
+from nifty_rsi import access_control, file_parser, nse_client, storage
 from nifty_rsi.auth import CurrentUser
 from nifty_rsi.ui_theme import (
     _price_highlight_style,
@@ -2033,11 +2033,13 @@ def render_strategy_page(strategy: StrategyConfig, user: CurrentUser) -> None:
 
 
 def render_admin_page(user: CurrentUser) -> None:
-    """Render Admin Overview showing DB backend, auth mode, and per-user data summary."""
+    """Render Admin Overview: access/OTP permissions, DB backend, and per-user data summary."""
     st.caption(f"Signed in as **{user.display_name}** (`{user.user_id}`)")
 
     backend = storage.get_backend_name()
-    auth_label = "OIDC Multi-User" if user.oidc_enabled else "Local Admin Mode"
+    auth_label = (
+        "Email/Mobile OTP + OIDC" if user.auth_method != "local_admin" else "Local Admin Mode"
+    )
 
     c1, c2 = st.columns(2)
     c1.metric(
@@ -2050,10 +2052,249 @@ def render_admin_page(user: CurrentUser) -> None:
     c2.metric(
         "Authentication mode",
         auth_label,
-        "Per-user OIDC login enabled" if user.oidc_enabled else "Add [auth] in secrets.toml for cloud login",
+        "Email & Mobile OTP + Page/Expiry control active",
         border=True,
         height="stretch",
     )
+
+    # ── User Access, Duration Plans & Page Permissions Manager ─────────────
+    with st.container(border=True):
+        render_section_emblem_header(
+            "User Access & Page Permissions (Email / Mobile OTP)",
+            "Grant time-limited access (15 Days, Monthly, Quarterly, Half Yearly, Yearly, or Custom Days) and choose allowed pages.",
+            icon_file="icon_strategy.jpg",
+        )
+
+        plan_keys = list(access_control.DURATION_PLANS.keys())
+        plan_labels = {k: v[0] for k, v in access_control.DURATION_PLANS.items()}
+        all_page_keys = list(access_control.ALL_PAGE_KEYS)
+
+        g1, g2, g3 = st.columns([1.2, 1.2, 1.0])
+        grant_email = g1.text_input(
+            "Email ID (optional if mobile given)",
+            placeholder="e.g. investor@example.com",
+            key="admin_grant_email",
+        )
+        grant_mobile = g2.text_input(
+            "Mobile Number (optional if email given)",
+            placeholder="e.g. 9876543210 or +919876543210",
+            key="admin_grant_mobile",
+        )
+        grant_name = g3.text_input(
+            "Display Name",
+            placeholder="Optional name",
+            key="admin_grant_name",
+        )
+
+        d1, d2, d3 = st.columns([1.3, 1.0, 1.2])
+        selected_plan = d1.selectbox(
+            "Access Validity Plan",
+            options=plan_keys,
+            format_func=lambda k: plan_labels[k],
+            key="admin_grant_plan",
+        )
+        custom_days = d2.number_input(
+            "Custom Days (1–3650)",
+            min_value=1,
+            max_value=3650,
+            value=45,
+            step=1,
+            disabled=(selected_plan != "custom"),
+            key="admin_grant_custom_days",
+        )
+        page_scope = d3.radio(
+            "Page Access Mode",
+            options=["All Pages", "Specific Pages Only"],
+            horizontal=True,
+            key="admin_grant_page_scope",
+        )
+
+        chosen_pages: list[str] = ["*"]
+        if page_scope == "Specific Pages Only":
+            preset_choice = st.selectbox(
+                "Quick Page Bundle",
+                options=list(access_control.PAGE_PRESETS.keys()),
+                index=2,
+                key="admin_grant_page_preset",
+            )
+            default_bundle = (
+                all_page_keys
+                if preset_choice == "All Pages"
+                else [p for p in access_control.PAGE_PRESETS[preset_choice] if p in access_control.PAGE_TITLE_BY_KEY]
+            )
+            chosen_pages = st.multiselect(
+                "Allowed Pages for This User",
+                options=all_page_keys,
+                default=default_bundle,
+                format_func=lambda pk: f"{access_control.PAGE_TITLE_BY_KEY.get(pk, pk)} ({pk})",
+                key="admin_grant_pages",
+            )
+
+        o1, o2, o3 = st.columns([1.2, 2.0, 1.3], vertical_alignment="bottom")
+        grant_is_admin = o1.checkbox(
+            "Grant Admin role", value=False, key="admin_grant_is_admin"
+        )
+        grant_notes = o2.text_input(
+            "Notes (optional)", placeholder="Plan / reference note", key="admin_grant_notes"
+        )
+        if o3.button(
+            "Grant / Update Access",
+            type="primary",
+            icon=":material/person_add:",
+            key="admin_grant_submit_btn",
+            width="stretch",
+        ):
+            try:
+                saved = access_control.grant_access(
+                    email=grant_email,
+                    mobile=grant_mobile,
+                    display_name=grant_name,
+                    duration_plan=selected_plan,
+                    custom_days=int(custom_days) if selected_plan == "custom" else None,
+                    allowed_pages=["*"] if page_scope == "All Pages" else chosen_pages,
+                    is_admin=bool(grant_is_admin),
+                    granted_by=user.user_id,
+                    notes=grant_notes,
+                )
+                st.success(
+                    f"Access granted for **{saved['identifier']}** · Plan: **{saved['duration_label']}** "
+                    f"(expires `{str(saved['expires_at'])[:10]}`) · "
+                    f"Pages: **{access_control.summarize_allowed_pages(list(saved['allowed_pages']))}**. "
+                    "They can now sign in with Mobile or Email OTP (OTP shows on-screen)."
+                )
+            except ValueError as exc:
+                st.error(str(exc))
+
+        st.divider()
+        grants = access_control.list_grants_with_status()
+        if grants:
+            st.markdown(f"**Granted Users ({len(grants)})**")
+            grant_rows = [
+                {
+                    "ID": g["id"],
+                    "Status": (
+                        "🟢 Active"
+                        if g["status"] == "active"
+                        else ("🔴 Expired" if g["status"] == "expired" else "⛔ Revoked")
+                    ),
+                    "Identifier": g["identifier"],
+                    "Email": g.get("email") or "—",
+                    "Mobile": g.get("mobile") or "—",
+                    "Name": g["display_name"],
+                    "Role": "Admin" if g.get("is_admin") else "Member",
+                    "Plan": g["duration_label"],
+                    "Days Left": int(g["remaining_days"] or 0),
+                    "Expires": str(g.get("expires_at") or "")[:16].replace("T", " "),
+                    "Allowed Pages": g["pages_summary"],
+                }
+                for g in grants
+            ]
+            st.dataframe(
+                pd.DataFrame(grant_rows),
+                hide_index=True,
+                alt="Admin-granted user accounts with duration plans and allowed pages",
+            )
+
+            grant_by_id = {int(g["id"]): g for g in grants}
+            sel_gid = st.selectbox(
+                "Manage Existing Grant",
+                options=list(grant_by_id.keys()),
+                format_func=lambda gid: (
+                    f"#{gid} · {grant_by_id[gid]['identifier']} "
+                    f"[{grant_by_id[gid]['status'].upper()} · {grant_by_id[gid]['duration_label']}]"
+                ),
+                key="admin_manage_grant_select",
+            )
+            sel_g = grant_by_id[int(sel_gid)]
+            r1, r2, r3 = st.columns([1.2, 1.0, 2.0])
+            renew_plan = r1.selectbox(
+                "Renew / Change Plan",
+                options=plan_keys,
+                index=plan_keys.index(str(sel_g.get("duration_plan") or "15_days"))
+                if str(sel_g.get("duration_plan") or "15_days") in plan_keys
+                else 0,
+                format_func=lambda k: plan_labels[k],
+                key="admin_renew_plan",
+            )
+            renew_custom = r2.number_input(
+                "Renew Custom Days",
+                min_value=1,
+                max_value=3650,
+                value=max(1, int(sel_g.get("duration_days") or 30)),
+                disabled=(renew_plan != "custom"),
+                key="admin_renew_custom_days",
+            )
+            cur_pages = list(sel_g.get("allowed_pages") or ["*"])
+            renew_all = r3.checkbox(
+                "Allow All Pages",
+                value=("*" in cur_pages),
+                key=f"admin_renew_all_pages_{sel_gid}",
+            )
+            renew_pages = ["*"]
+            if not renew_all:
+                renew_pages = st.multiselect(
+                    "Update Allowed Pages",
+                    options=all_page_keys,
+                    default=[p for p in cur_pages if p in access_control.PAGE_TITLE_BY_KEY],
+                    format_func=lambda pk: f"{access_control.PAGE_TITLE_BY_KEY.get(pk, pk)} ({pk})",
+                    key=f"admin_renew_pages_{sel_gid}",
+                )
+
+            b1, b2, b3 = st.columns(3)
+            if b1.button(
+                "Renew / Update Grant",
+                type="primary",
+                icon=":material/update:",
+                key="admin_renew_grant_btn",
+                width="stretch",
+            ):
+                try:
+                    updated = access_control.renew_access_grant(
+                        int(sel_gid),
+                        duration_plan=renew_plan,
+                        custom_days=int(renew_custom) if renew_plan == "custom" else None,
+                        allowed_pages=["*"] if renew_all else renew_pages,
+                    )
+                    st.success(
+                        f"Updated grant #{sel_gid}: **{updated['duration_label']}**, "
+                        f"expires `{str(updated['expires_at'])[:10]}`."
+                    )
+                    st.rerun()
+                except ValueError as exc:
+                    st.error(str(exc))
+
+            is_cur_active = bool(sel_g.get("is_active", True))
+            toggle_lbl = "Disable Access" if is_cur_active else "Re-enable Access"
+            if b2.button(
+                toggle_lbl,
+                key="admin_toggle_grant_btn",
+                width="stretch",
+            ):
+                storage.set_access_grant_active(int(sel_gid), not is_cur_active)
+                st.rerun()
+
+            if b3.button(
+                "Delete Grant",
+                icon=":material/delete:",
+                key="admin_delete_grant_btn",
+                width="stretch",
+            ):
+                storage.delete_access_grant(int(sel_gid))
+                st.rerun()
+        else:
+            st.info(
+                "No additional user grants added yet. Add an Email ID or Mobile Number above to enable OTP access."
+            )
+
+        strict_oidc = access_control.is_oidc_allowlist_required()
+        new_strict = st.toggle(
+            "Require Admin Grant for Google OIDC users too (Email/Mobile OTP always requires Grant)",
+            value=strict_oidc,
+            key="admin_oidc_strict_toggle",
+        )
+        if new_strict != strict_oidc:
+            access_control.set_oidc_allowlist_required(new_strict)
+            st.rerun()
 
     with st.container(border=True):
         st.subheader("Per-user persisted data summary", anchor=False)

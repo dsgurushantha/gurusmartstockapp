@@ -320,6 +320,41 @@ def init_db(db_path: Path | None = None, db_url: str | None = None) -> None:
                     UNIQUE(user_id, plan_key)
                 )
                 """,
+                f"""
+                CREATE TABLE IF NOT EXISTS user_access_grants (
+                    id {pk_def},
+                    identifier TEXT NOT NULL UNIQUE,
+                    identifier_type TEXT NOT NULL,
+                    email TEXT,
+                    mobile TEXT,
+                    display_name TEXT NOT NULL,
+                    is_admin INTEGER NOT NULL DEFAULT 0,
+                    is_active INTEGER NOT NULL DEFAULT 1,
+                    duration_plan TEXT NOT NULL,
+                    duration_days INTEGER NOT NULL,
+                    allowed_pages_json TEXT NOT NULL,
+                    starts_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    granted_by TEXT NOT NULL,
+                    notes TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """,
+                f"""
+                CREATE TABLE IF NOT EXISTS otp_challenges (
+                    id {pk_def},
+                    identifier TEXT NOT NULL,
+                    channel TEXT NOT NULL,
+                    otp_hash TEXT NOT NULL,
+                    salt TEXT NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    max_attempts INTEGER NOT NULL DEFAULT 5,
+                    consumed INTEGER NOT NULL DEFAULT 0,
+                    expires_at TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """,
             ]
             index_statements = [
                 """
@@ -337,6 +372,18 @@ def init_db(db_path: Path | None = None, db_url: str | None = None) -> None:
                 """
                 CREATE INDEX IF NOT EXISTS idx_fund_snapshots_user_strategy
                     ON fundamental_snapshots (user_id, strategy, id DESC)
+                """,
+                """
+                CREATE INDEX IF NOT EXISTS idx_access_grants_email
+                    ON user_access_grants (email)
+                """,
+                """
+                CREATE INDEX IF NOT EXISTS idx_access_grants_mobile
+                    ON user_access_grants (mobile)
+                """,
+                """
+                CREATE INDEX IF NOT EXISTS idx_otp_challenges_lookup
+                    ON otp_challenges (identifier, channel, id DESC)
                 """,
             ]
 
@@ -577,6 +624,300 @@ def list_snapshots(
                 (user_id,),
             ).fetchall()
     return [dict(r) for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# User Access Grants & OTP Challenge Persistence
+# ---------------------------------------------------------------------------
+
+
+def _decode_grant_row(row: object) -> dict[str, object]:
+    d = dict(row)  # type: ignore[arg-type]
+    try:
+        pages = json.loads(str(d.get("allowed_pages_json") or "[]"))
+        if not isinstance(pages, list):
+            pages = []
+    except Exception:
+        pages = []
+    d["allowed_pages"] = [str(p) for p in pages]
+    d["is_admin"] = bool(d.get("is_admin"))
+    d["is_active"] = bool(d.get("is_active"))
+    d["duration_days"] = int(d.get("duration_days") or 0)
+    return d
+
+
+def upsert_access_grant(
+    *,
+    identifier: str,
+    identifier_type: str,
+    email: str | None,
+    mobile: str | None,
+    display_name: str,
+    is_admin: bool,
+    is_active: bool,
+    duration_plan: str,
+    duration_days: int,
+    allowed_pages: list[str],
+    starts_at: str,
+    expires_at: str,
+    granted_by: str,
+    notes: str = "",
+    now_iso: str | None = None,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> int:
+    """Create or update an admin-managed user access grant by email/mobile identifier."""
+    init_db(db_path=db_path, db_url=db_url)
+    ts = now_iso or datetime.now().isoformat(timespec="seconds")
+    pages_json = json.dumps(allowed_pages)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        existing = _execute(
+            conn,
+            is_pg,
+            """
+            SELECT id FROM user_access_grants
+            WHERE identifier = ?
+               OR (? IS NOT NULL AND email = ?)
+               OR (? IS NOT NULL AND mobile = ?)
+            ORDER BY id ASC LIMIT 1
+            """,
+            (identifier, email, email, mobile, mobile),
+        ).fetchone()
+        if existing is not None:
+            gid = int(existing["id"])
+            _execute(
+                conn,
+                is_pg,
+                """
+                UPDATE user_access_grants
+                SET identifier = ?, identifier_type = ?, email = ?, mobile = ?,
+                    display_name = ?, is_admin = ?, is_active = ?,
+                    duration_plan = ?, duration_days = ?, allowed_pages_json = ?,
+                    starts_at = ?, expires_at = ?, granted_by = ?, notes = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    identifier,
+                    identifier_type,
+                    email,
+                    mobile,
+                    display_name,
+                    1 if is_admin else 0,
+                    1 if is_active else 0,
+                    duration_plan,
+                    int(duration_days),
+                    pages_json,
+                    starts_at,
+                    expires_at,
+                    granted_by,
+                    notes.strip(),
+                    ts,
+                    gid,
+                ),
+            )
+            return gid
+
+        return _insert_returning_id(
+            conn,
+            is_pg,
+            """
+            INSERT INTO user_access_grants (
+                identifier, identifier_type, email, mobile, display_name,
+                is_admin, is_active, duration_plan, duration_days, allowed_pages_json,
+                starts_at, expires_at, granted_by, notes, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                identifier,
+                identifier_type,
+                email,
+                mobile,
+                display_name,
+                1 if is_admin else 0,
+                1 if is_active else 0,
+                duration_plan,
+                int(duration_days),
+                pages_json,
+                starts_at,
+                expires_at,
+                granted_by,
+                notes.strip(),
+                ts,
+                ts,
+            ),
+        )
+
+
+def find_access_grant(
+    lookup: str,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> dict[str, object] | None:
+    """Find an access grant matching identifier, email, or mobile."""
+    clean = str(lookup or "").strip()
+    if not clean:
+        return None
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        row = _execute(
+            conn,
+            is_pg,
+            """
+            SELECT * FROM user_access_grants
+            WHERE identifier = ? OR email = ? OR mobile = ?
+            ORDER BY id DESC LIMIT 1
+            """,
+            (clean, clean, clean),
+        ).fetchone()
+    return _decode_grant_row(row) if row is not None else None
+
+
+def get_access_grant_by_id(
+    grant_id: int,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> dict[str, object] | None:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        row = _execute(
+            conn,
+            is_pg,
+            "SELECT * FROM user_access_grants WHERE id = ?",
+            (grant_id,),
+        ).fetchone()
+    return _decode_grant_row(row) if row is not None else None
+
+
+def list_access_grants(
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> list[dict[str, object]]:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        rows = _execute(
+            conn,
+            is_pg,
+            "SELECT * FROM user_access_grants ORDER BY updated_at DESC, id DESC",
+        ).fetchall()
+    return [_decode_grant_row(r) for r in rows]
+
+
+def set_access_grant_active(
+    grant_id: int,
+    is_active: bool,
+    now_iso: str | None = None,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> None:
+    init_db(db_path=db_path, db_url=db_url)
+    ts = now_iso or datetime.now().isoformat(timespec="seconds")
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(
+            conn,
+            is_pg,
+            "UPDATE user_access_grants SET is_active = ?, updated_at = ? WHERE id = ?",
+            (1 if is_active else 0, ts, grant_id),
+        )
+
+
+def delete_access_grant(
+    grant_id: int,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> None:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(conn, is_pg, "DELETE FROM user_access_grants WHERE id = ?", (grant_id,))
+
+
+def create_otp_challenge(
+    *,
+    identifier: str,
+    channel: str,
+    otp_hash: str,
+    salt: str,
+    expires_at: str,
+    max_attempts: int = 5,
+    now_iso: str | None = None,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> int:
+    """Invalidate older unconsumed challenges for identifier+channel and insert a new OTP challenge."""
+    init_db(db_path=db_path, db_url=db_url)
+    ts = now_iso or datetime.now().isoformat(timespec="seconds")
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(
+            conn,
+            is_pg,
+            "UPDATE otp_challenges SET consumed = 1 WHERE identifier = ? AND channel = ? AND consumed = 0",
+            (identifier, channel),
+        )
+        return _insert_returning_id(
+            conn,
+            is_pg,
+            """
+            INSERT INTO otp_challenges (
+                identifier, channel, otp_hash, salt, attempts, max_attempts,
+                consumed, expires_at, created_at
+            ) VALUES (?, ?, ?, ?, 0, ?, 0, ?, ?)
+            """,
+            (identifier, channel, otp_hash, salt, int(max_attempts), expires_at, ts),
+        )
+
+
+def get_latest_otp_challenge(
+    identifier: str,
+    channel: str | None = None,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> dict[str, object] | None:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        if channel:
+            row = _execute(
+                conn,
+                is_pg,
+                "SELECT * FROM otp_challenges WHERE identifier = ? AND channel = ? ORDER BY id DESC LIMIT 1",
+                (identifier, channel),
+            ).fetchone()
+        else:
+            row = _execute(
+                conn,
+                is_pg,
+                "SELECT * FROM otp_challenges WHERE identifier = ? ORDER BY id DESC LIMIT 1",
+                (identifier,),
+            ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def increment_otp_attempts(
+    challenge_id: int,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> None:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(
+            conn,
+            is_pg,
+            "UPDATE otp_challenges SET attempts = attempts + 1 WHERE id = ?",
+            (challenge_id,),
+        )
+
+
+def consume_otp_challenge(
+    challenge_id: int,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> None:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(
+            conn,
+            is_pg,
+            "UPDATE otp_challenges SET consumed = 1 WHERE id = ?",
+            (challenge_id,),
+        )
 
 
 def load_snapshot(
@@ -934,6 +1275,300 @@ def list_holding_buys(
     return [dict(r) for r in rows]
 
 
+# ---------------------------------------------------------------------------
+# User Access Grants & OTP Challenge Persistence
+# ---------------------------------------------------------------------------
+
+
+def _decode_grant_row(row: object) -> dict[str, object]:
+    d = dict(row)  # type: ignore[arg-type]
+    try:
+        pages = json.loads(str(d.get("allowed_pages_json") or "[]"))
+        if not isinstance(pages, list):
+            pages = []
+    except Exception:
+        pages = []
+    d["allowed_pages"] = [str(p) for p in pages]
+    d["is_admin"] = bool(d.get("is_admin"))
+    d["is_active"] = bool(d.get("is_active"))
+    d["duration_days"] = int(d.get("duration_days") or 0)
+    return d
+
+
+def upsert_access_grant(
+    *,
+    identifier: str,
+    identifier_type: str,
+    email: str | None,
+    mobile: str | None,
+    display_name: str,
+    is_admin: bool,
+    is_active: bool,
+    duration_plan: str,
+    duration_days: int,
+    allowed_pages: list[str],
+    starts_at: str,
+    expires_at: str,
+    granted_by: str,
+    notes: str = "",
+    now_iso: str | None = None,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> int:
+    """Create or update an admin-managed user access grant by email/mobile identifier."""
+    init_db(db_path=db_path, db_url=db_url)
+    ts = now_iso or datetime.now().isoformat(timespec="seconds")
+    pages_json = json.dumps(allowed_pages)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        existing = _execute(
+            conn,
+            is_pg,
+            """
+            SELECT id FROM user_access_grants
+            WHERE identifier = ?
+               OR (? IS NOT NULL AND email = ?)
+               OR (? IS NOT NULL AND mobile = ?)
+            ORDER BY id ASC LIMIT 1
+            """,
+            (identifier, email, email, mobile, mobile),
+        ).fetchone()
+        if existing is not None:
+            gid = int(existing["id"])
+            _execute(
+                conn,
+                is_pg,
+                """
+                UPDATE user_access_grants
+                SET identifier = ?, identifier_type = ?, email = ?, mobile = ?,
+                    display_name = ?, is_admin = ?, is_active = ?,
+                    duration_plan = ?, duration_days = ?, allowed_pages_json = ?,
+                    starts_at = ?, expires_at = ?, granted_by = ?, notes = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    identifier,
+                    identifier_type,
+                    email,
+                    mobile,
+                    display_name,
+                    1 if is_admin else 0,
+                    1 if is_active else 0,
+                    duration_plan,
+                    int(duration_days),
+                    pages_json,
+                    starts_at,
+                    expires_at,
+                    granted_by,
+                    notes.strip(),
+                    ts,
+                    gid,
+                ),
+            )
+            return gid
+
+        return _insert_returning_id(
+            conn,
+            is_pg,
+            """
+            INSERT INTO user_access_grants (
+                identifier, identifier_type, email, mobile, display_name,
+                is_admin, is_active, duration_plan, duration_days, allowed_pages_json,
+                starts_at, expires_at, granted_by, notes, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                identifier,
+                identifier_type,
+                email,
+                mobile,
+                display_name,
+                1 if is_admin else 0,
+                1 if is_active else 0,
+                duration_plan,
+                int(duration_days),
+                pages_json,
+                starts_at,
+                expires_at,
+                granted_by,
+                notes.strip(),
+                ts,
+                ts,
+            ),
+        )
+
+
+def find_access_grant(
+    lookup: str,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> dict[str, object] | None:
+    """Find an access grant matching identifier, email, or mobile."""
+    clean = str(lookup or "").strip()
+    if not clean:
+        return None
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        row = _execute(
+            conn,
+            is_pg,
+            """
+            SELECT * FROM user_access_grants
+            WHERE identifier = ? OR email = ? OR mobile = ?
+            ORDER BY id DESC LIMIT 1
+            """,
+            (clean, clean, clean),
+        ).fetchone()
+    return _decode_grant_row(row) if row is not None else None
+
+
+def get_access_grant_by_id(
+    grant_id: int,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> dict[str, object] | None:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        row = _execute(
+            conn,
+            is_pg,
+            "SELECT * FROM user_access_grants WHERE id = ?",
+            (grant_id,),
+        ).fetchone()
+    return _decode_grant_row(row) if row is not None else None
+
+
+def list_access_grants(
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> list[dict[str, object]]:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        rows = _execute(
+            conn,
+            is_pg,
+            "SELECT * FROM user_access_grants ORDER BY updated_at DESC, id DESC",
+        ).fetchall()
+    return [_decode_grant_row(r) for r in rows]
+
+
+def set_access_grant_active(
+    grant_id: int,
+    is_active: bool,
+    now_iso: str | None = None,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> None:
+    init_db(db_path=db_path, db_url=db_url)
+    ts = now_iso or datetime.now().isoformat(timespec="seconds")
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(
+            conn,
+            is_pg,
+            "UPDATE user_access_grants SET is_active = ?, updated_at = ? WHERE id = ?",
+            (1 if is_active else 0, ts, grant_id),
+        )
+
+
+def delete_access_grant(
+    grant_id: int,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> None:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(conn, is_pg, "DELETE FROM user_access_grants WHERE id = ?", (grant_id,))
+
+
+def create_otp_challenge(
+    *,
+    identifier: str,
+    channel: str,
+    otp_hash: str,
+    salt: str,
+    expires_at: str,
+    max_attempts: int = 5,
+    now_iso: str | None = None,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> int:
+    """Invalidate older unconsumed challenges for identifier+channel and insert a new OTP challenge."""
+    init_db(db_path=db_path, db_url=db_url)
+    ts = now_iso or datetime.now().isoformat(timespec="seconds")
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(
+            conn,
+            is_pg,
+            "UPDATE otp_challenges SET consumed = 1 WHERE identifier = ? AND channel = ? AND consumed = 0",
+            (identifier, channel),
+        )
+        return _insert_returning_id(
+            conn,
+            is_pg,
+            """
+            INSERT INTO otp_challenges (
+                identifier, channel, otp_hash, salt, attempts, max_attempts,
+                consumed, expires_at, created_at
+            ) VALUES (?, ?, ?, ?, 0, ?, 0, ?, ?)
+            """,
+            (identifier, channel, otp_hash, salt, int(max_attempts), expires_at, ts),
+        )
+
+
+def get_latest_otp_challenge(
+    identifier: str,
+    channel: str | None = None,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> dict[str, object] | None:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        if channel:
+            row = _execute(
+                conn,
+                is_pg,
+                "SELECT * FROM otp_challenges WHERE identifier = ? AND channel = ? ORDER BY id DESC LIMIT 1",
+                (identifier, channel),
+            ).fetchone()
+        else:
+            row = _execute(
+                conn,
+                is_pg,
+                "SELECT * FROM otp_challenges WHERE identifier = ? ORDER BY id DESC LIMIT 1",
+                (identifier,),
+            ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def increment_otp_attempts(
+    challenge_id: int,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> None:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(
+            conn,
+            is_pg,
+            "UPDATE otp_challenges SET attempts = attempts + 1 WHERE id = ?",
+            (challenge_id,),
+        )
+
+
+def consume_otp_challenge(
+    challenge_id: int,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> None:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(
+            conn,
+            is_pg,
+            "UPDATE otp_challenges SET consumed = 1 WHERE id = ?",
+            (challenge_id,),
+        )
+
+
 def add_holding_sell(
     buy_id: int,
     sell_price: float,
@@ -1027,6 +1662,300 @@ def list_holding_sells(
             (user_id, strategy),
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# User Access Grants & OTP Challenge Persistence
+# ---------------------------------------------------------------------------
+
+
+def _decode_grant_row(row: object) -> dict[str, object]:
+    d = dict(row)  # type: ignore[arg-type]
+    try:
+        pages = json.loads(str(d.get("allowed_pages_json") or "[]"))
+        if not isinstance(pages, list):
+            pages = []
+    except Exception:
+        pages = []
+    d["allowed_pages"] = [str(p) for p in pages]
+    d["is_admin"] = bool(d.get("is_admin"))
+    d["is_active"] = bool(d.get("is_active"))
+    d["duration_days"] = int(d.get("duration_days") or 0)
+    return d
+
+
+def upsert_access_grant(
+    *,
+    identifier: str,
+    identifier_type: str,
+    email: str | None,
+    mobile: str | None,
+    display_name: str,
+    is_admin: bool,
+    is_active: bool,
+    duration_plan: str,
+    duration_days: int,
+    allowed_pages: list[str],
+    starts_at: str,
+    expires_at: str,
+    granted_by: str,
+    notes: str = "",
+    now_iso: str | None = None,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> int:
+    """Create or update an admin-managed user access grant by email/mobile identifier."""
+    init_db(db_path=db_path, db_url=db_url)
+    ts = now_iso or datetime.now().isoformat(timespec="seconds")
+    pages_json = json.dumps(allowed_pages)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        existing = _execute(
+            conn,
+            is_pg,
+            """
+            SELECT id FROM user_access_grants
+            WHERE identifier = ?
+               OR (? IS NOT NULL AND email = ?)
+               OR (? IS NOT NULL AND mobile = ?)
+            ORDER BY id ASC LIMIT 1
+            """,
+            (identifier, email, email, mobile, mobile),
+        ).fetchone()
+        if existing is not None:
+            gid = int(existing["id"])
+            _execute(
+                conn,
+                is_pg,
+                """
+                UPDATE user_access_grants
+                SET identifier = ?, identifier_type = ?, email = ?, mobile = ?,
+                    display_name = ?, is_admin = ?, is_active = ?,
+                    duration_plan = ?, duration_days = ?, allowed_pages_json = ?,
+                    starts_at = ?, expires_at = ?, granted_by = ?, notes = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    identifier,
+                    identifier_type,
+                    email,
+                    mobile,
+                    display_name,
+                    1 if is_admin else 0,
+                    1 if is_active else 0,
+                    duration_plan,
+                    int(duration_days),
+                    pages_json,
+                    starts_at,
+                    expires_at,
+                    granted_by,
+                    notes.strip(),
+                    ts,
+                    gid,
+                ),
+            )
+            return gid
+
+        return _insert_returning_id(
+            conn,
+            is_pg,
+            """
+            INSERT INTO user_access_grants (
+                identifier, identifier_type, email, mobile, display_name,
+                is_admin, is_active, duration_plan, duration_days, allowed_pages_json,
+                starts_at, expires_at, granted_by, notes, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                identifier,
+                identifier_type,
+                email,
+                mobile,
+                display_name,
+                1 if is_admin else 0,
+                1 if is_active else 0,
+                duration_plan,
+                int(duration_days),
+                pages_json,
+                starts_at,
+                expires_at,
+                granted_by,
+                notes.strip(),
+                ts,
+                ts,
+            ),
+        )
+
+
+def find_access_grant(
+    lookup: str,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> dict[str, object] | None:
+    """Find an access grant matching identifier, email, or mobile."""
+    clean = str(lookup or "").strip()
+    if not clean:
+        return None
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        row = _execute(
+            conn,
+            is_pg,
+            """
+            SELECT * FROM user_access_grants
+            WHERE identifier = ? OR email = ? OR mobile = ?
+            ORDER BY id DESC LIMIT 1
+            """,
+            (clean, clean, clean),
+        ).fetchone()
+    return _decode_grant_row(row) if row is not None else None
+
+
+def get_access_grant_by_id(
+    grant_id: int,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> dict[str, object] | None:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        row = _execute(
+            conn,
+            is_pg,
+            "SELECT * FROM user_access_grants WHERE id = ?",
+            (grant_id,),
+        ).fetchone()
+    return _decode_grant_row(row) if row is not None else None
+
+
+def list_access_grants(
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> list[dict[str, object]]:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        rows = _execute(
+            conn,
+            is_pg,
+            "SELECT * FROM user_access_grants ORDER BY updated_at DESC, id DESC",
+        ).fetchall()
+    return [_decode_grant_row(r) for r in rows]
+
+
+def set_access_grant_active(
+    grant_id: int,
+    is_active: bool,
+    now_iso: str | None = None,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> None:
+    init_db(db_path=db_path, db_url=db_url)
+    ts = now_iso or datetime.now().isoformat(timespec="seconds")
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(
+            conn,
+            is_pg,
+            "UPDATE user_access_grants SET is_active = ?, updated_at = ? WHERE id = ?",
+            (1 if is_active else 0, ts, grant_id),
+        )
+
+
+def delete_access_grant(
+    grant_id: int,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> None:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(conn, is_pg, "DELETE FROM user_access_grants WHERE id = ?", (grant_id,))
+
+
+def create_otp_challenge(
+    *,
+    identifier: str,
+    channel: str,
+    otp_hash: str,
+    salt: str,
+    expires_at: str,
+    max_attempts: int = 5,
+    now_iso: str | None = None,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> int:
+    """Invalidate older unconsumed challenges for identifier+channel and insert a new OTP challenge."""
+    init_db(db_path=db_path, db_url=db_url)
+    ts = now_iso or datetime.now().isoformat(timespec="seconds")
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(
+            conn,
+            is_pg,
+            "UPDATE otp_challenges SET consumed = 1 WHERE identifier = ? AND channel = ? AND consumed = 0",
+            (identifier, channel),
+        )
+        return _insert_returning_id(
+            conn,
+            is_pg,
+            """
+            INSERT INTO otp_challenges (
+                identifier, channel, otp_hash, salt, attempts, max_attempts,
+                consumed, expires_at, created_at
+            ) VALUES (?, ?, ?, ?, 0, ?, 0, ?, ?)
+            """,
+            (identifier, channel, otp_hash, salt, int(max_attempts), expires_at, ts),
+        )
+
+
+def get_latest_otp_challenge(
+    identifier: str,
+    channel: str | None = None,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> dict[str, object] | None:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        if channel:
+            row = _execute(
+                conn,
+                is_pg,
+                "SELECT * FROM otp_challenges WHERE identifier = ? AND channel = ? ORDER BY id DESC LIMIT 1",
+                (identifier, channel),
+            ).fetchone()
+        else:
+            row = _execute(
+                conn,
+                is_pg,
+                "SELECT * FROM otp_challenges WHERE identifier = ? ORDER BY id DESC LIMIT 1",
+                (identifier,),
+            ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def increment_otp_attempts(
+    challenge_id: int,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> None:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(
+            conn,
+            is_pg,
+            "UPDATE otp_challenges SET attempts = attempts + 1 WHERE id = ?",
+            (challenge_id,),
+        )
+
+
+def consume_otp_challenge(
+    challenge_id: int,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> None:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(
+            conn,
+            is_pg,
+            "UPDATE otp_challenges SET consumed = 1 WHERE id = ?",
+            (challenge_id,),
+        )
 
 
 def add_holding_sell_fifo(
@@ -1385,6 +2314,300 @@ def list_fundamental_scans(
     return [dict(r) for r in rows]
 
 
+# ---------------------------------------------------------------------------
+# User Access Grants & OTP Challenge Persistence
+# ---------------------------------------------------------------------------
+
+
+def _decode_grant_row(row: object) -> dict[str, object]:
+    d = dict(row)  # type: ignore[arg-type]
+    try:
+        pages = json.loads(str(d.get("allowed_pages_json") or "[]"))
+        if not isinstance(pages, list):
+            pages = []
+    except Exception:
+        pages = []
+    d["allowed_pages"] = [str(p) for p in pages]
+    d["is_admin"] = bool(d.get("is_admin"))
+    d["is_active"] = bool(d.get("is_active"))
+    d["duration_days"] = int(d.get("duration_days") or 0)
+    return d
+
+
+def upsert_access_grant(
+    *,
+    identifier: str,
+    identifier_type: str,
+    email: str | None,
+    mobile: str | None,
+    display_name: str,
+    is_admin: bool,
+    is_active: bool,
+    duration_plan: str,
+    duration_days: int,
+    allowed_pages: list[str],
+    starts_at: str,
+    expires_at: str,
+    granted_by: str,
+    notes: str = "",
+    now_iso: str | None = None,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> int:
+    """Create or update an admin-managed user access grant by email/mobile identifier."""
+    init_db(db_path=db_path, db_url=db_url)
+    ts = now_iso or datetime.now().isoformat(timespec="seconds")
+    pages_json = json.dumps(allowed_pages)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        existing = _execute(
+            conn,
+            is_pg,
+            """
+            SELECT id FROM user_access_grants
+            WHERE identifier = ?
+               OR (? IS NOT NULL AND email = ?)
+               OR (? IS NOT NULL AND mobile = ?)
+            ORDER BY id ASC LIMIT 1
+            """,
+            (identifier, email, email, mobile, mobile),
+        ).fetchone()
+        if existing is not None:
+            gid = int(existing["id"])
+            _execute(
+                conn,
+                is_pg,
+                """
+                UPDATE user_access_grants
+                SET identifier = ?, identifier_type = ?, email = ?, mobile = ?,
+                    display_name = ?, is_admin = ?, is_active = ?,
+                    duration_plan = ?, duration_days = ?, allowed_pages_json = ?,
+                    starts_at = ?, expires_at = ?, granted_by = ?, notes = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    identifier,
+                    identifier_type,
+                    email,
+                    mobile,
+                    display_name,
+                    1 if is_admin else 0,
+                    1 if is_active else 0,
+                    duration_plan,
+                    int(duration_days),
+                    pages_json,
+                    starts_at,
+                    expires_at,
+                    granted_by,
+                    notes.strip(),
+                    ts,
+                    gid,
+                ),
+            )
+            return gid
+
+        return _insert_returning_id(
+            conn,
+            is_pg,
+            """
+            INSERT INTO user_access_grants (
+                identifier, identifier_type, email, mobile, display_name,
+                is_admin, is_active, duration_plan, duration_days, allowed_pages_json,
+                starts_at, expires_at, granted_by, notes, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                identifier,
+                identifier_type,
+                email,
+                mobile,
+                display_name,
+                1 if is_admin else 0,
+                1 if is_active else 0,
+                duration_plan,
+                int(duration_days),
+                pages_json,
+                starts_at,
+                expires_at,
+                granted_by,
+                notes.strip(),
+                ts,
+                ts,
+            ),
+        )
+
+
+def find_access_grant(
+    lookup: str,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> dict[str, object] | None:
+    """Find an access grant matching identifier, email, or mobile."""
+    clean = str(lookup or "").strip()
+    if not clean:
+        return None
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        row = _execute(
+            conn,
+            is_pg,
+            """
+            SELECT * FROM user_access_grants
+            WHERE identifier = ? OR email = ? OR mobile = ?
+            ORDER BY id DESC LIMIT 1
+            """,
+            (clean, clean, clean),
+        ).fetchone()
+    return _decode_grant_row(row) if row is not None else None
+
+
+def get_access_grant_by_id(
+    grant_id: int,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> dict[str, object] | None:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        row = _execute(
+            conn,
+            is_pg,
+            "SELECT * FROM user_access_grants WHERE id = ?",
+            (grant_id,),
+        ).fetchone()
+    return _decode_grant_row(row) if row is not None else None
+
+
+def list_access_grants(
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> list[dict[str, object]]:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        rows = _execute(
+            conn,
+            is_pg,
+            "SELECT * FROM user_access_grants ORDER BY updated_at DESC, id DESC",
+        ).fetchall()
+    return [_decode_grant_row(r) for r in rows]
+
+
+def set_access_grant_active(
+    grant_id: int,
+    is_active: bool,
+    now_iso: str | None = None,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> None:
+    init_db(db_path=db_path, db_url=db_url)
+    ts = now_iso or datetime.now().isoformat(timespec="seconds")
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(
+            conn,
+            is_pg,
+            "UPDATE user_access_grants SET is_active = ?, updated_at = ? WHERE id = ?",
+            (1 if is_active else 0, ts, grant_id),
+        )
+
+
+def delete_access_grant(
+    grant_id: int,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> None:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(conn, is_pg, "DELETE FROM user_access_grants WHERE id = ?", (grant_id,))
+
+
+def create_otp_challenge(
+    *,
+    identifier: str,
+    channel: str,
+    otp_hash: str,
+    salt: str,
+    expires_at: str,
+    max_attempts: int = 5,
+    now_iso: str | None = None,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> int:
+    """Invalidate older unconsumed challenges for identifier+channel and insert a new OTP challenge."""
+    init_db(db_path=db_path, db_url=db_url)
+    ts = now_iso or datetime.now().isoformat(timespec="seconds")
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(
+            conn,
+            is_pg,
+            "UPDATE otp_challenges SET consumed = 1 WHERE identifier = ? AND channel = ? AND consumed = 0",
+            (identifier, channel),
+        )
+        return _insert_returning_id(
+            conn,
+            is_pg,
+            """
+            INSERT INTO otp_challenges (
+                identifier, channel, otp_hash, salt, attempts, max_attempts,
+                consumed, expires_at, created_at
+            ) VALUES (?, ?, ?, ?, 0, ?, 0, ?, ?)
+            """,
+            (identifier, channel, otp_hash, salt, int(max_attempts), expires_at, ts),
+        )
+
+
+def get_latest_otp_challenge(
+    identifier: str,
+    channel: str | None = None,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> dict[str, object] | None:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        if channel:
+            row = _execute(
+                conn,
+                is_pg,
+                "SELECT * FROM otp_challenges WHERE identifier = ? AND channel = ? ORDER BY id DESC LIMIT 1",
+                (identifier, channel),
+            ).fetchone()
+        else:
+            row = _execute(
+                conn,
+                is_pg,
+                "SELECT * FROM otp_challenges WHERE identifier = ? ORDER BY id DESC LIMIT 1",
+                (identifier,),
+            ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def increment_otp_attempts(
+    challenge_id: int,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> None:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(
+            conn,
+            is_pg,
+            "UPDATE otp_challenges SET attempts = attempts + 1 WHERE id = ?",
+            (challenge_id,),
+        )
+
+
+def consume_otp_challenge(
+    challenge_id: int,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> None:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(
+            conn,
+            is_pg,
+            "UPDATE otp_challenges SET consumed = 1 WHERE id = ?",
+            (challenge_id,),
+        )
+
+
 def load_fundamental_scan_by_id(
     scan_id: int,
     user_id: str = DEFAULT_USER_ID,
@@ -1572,3 +2795,297 @@ def list_all_holding_sells_for_user(
             (user_id,),
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# User Access Grants & OTP Challenge Persistence
+# ---------------------------------------------------------------------------
+
+
+def _decode_grant_row(row: object) -> dict[str, object]:
+    d = dict(row)  # type: ignore[arg-type]
+    try:
+        pages = json.loads(str(d.get("allowed_pages_json") or "[]"))
+        if not isinstance(pages, list):
+            pages = []
+    except Exception:
+        pages = []
+    d["allowed_pages"] = [str(p) for p in pages]
+    d["is_admin"] = bool(d.get("is_admin"))
+    d["is_active"] = bool(d.get("is_active"))
+    d["duration_days"] = int(d.get("duration_days") or 0)
+    return d
+
+
+def upsert_access_grant(
+    *,
+    identifier: str,
+    identifier_type: str,
+    email: str | None,
+    mobile: str | None,
+    display_name: str,
+    is_admin: bool,
+    is_active: bool,
+    duration_plan: str,
+    duration_days: int,
+    allowed_pages: list[str],
+    starts_at: str,
+    expires_at: str,
+    granted_by: str,
+    notes: str = "",
+    now_iso: str | None = None,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> int:
+    """Create or update an admin-managed user access grant by email/mobile identifier."""
+    init_db(db_path=db_path, db_url=db_url)
+    ts = now_iso or datetime.now().isoformat(timespec="seconds")
+    pages_json = json.dumps(allowed_pages)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        existing = _execute(
+            conn,
+            is_pg,
+            """
+            SELECT id FROM user_access_grants
+            WHERE identifier = ?
+               OR (? IS NOT NULL AND email = ?)
+               OR (? IS NOT NULL AND mobile = ?)
+            ORDER BY id ASC LIMIT 1
+            """,
+            (identifier, email, email, mobile, mobile),
+        ).fetchone()
+        if existing is not None:
+            gid = int(existing["id"])
+            _execute(
+                conn,
+                is_pg,
+                """
+                UPDATE user_access_grants
+                SET identifier = ?, identifier_type = ?, email = ?, mobile = ?,
+                    display_name = ?, is_admin = ?, is_active = ?,
+                    duration_plan = ?, duration_days = ?, allowed_pages_json = ?,
+                    starts_at = ?, expires_at = ?, granted_by = ?, notes = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    identifier,
+                    identifier_type,
+                    email,
+                    mobile,
+                    display_name,
+                    1 if is_admin else 0,
+                    1 if is_active else 0,
+                    duration_plan,
+                    int(duration_days),
+                    pages_json,
+                    starts_at,
+                    expires_at,
+                    granted_by,
+                    notes.strip(),
+                    ts,
+                    gid,
+                ),
+            )
+            return gid
+
+        return _insert_returning_id(
+            conn,
+            is_pg,
+            """
+            INSERT INTO user_access_grants (
+                identifier, identifier_type, email, mobile, display_name,
+                is_admin, is_active, duration_plan, duration_days, allowed_pages_json,
+                starts_at, expires_at, granted_by, notes, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                identifier,
+                identifier_type,
+                email,
+                mobile,
+                display_name,
+                1 if is_admin else 0,
+                1 if is_active else 0,
+                duration_plan,
+                int(duration_days),
+                pages_json,
+                starts_at,
+                expires_at,
+                granted_by,
+                notes.strip(),
+                ts,
+                ts,
+            ),
+        )
+
+
+def find_access_grant(
+    lookup: str,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> dict[str, object] | None:
+    """Find an access grant matching identifier, email, or mobile."""
+    clean = str(lookup or "").strip()
+    if not clean:
+        return None
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        row = _execute(
+            conn,
+            is_pg,
+            """
+            SELECT * FROM user_access_grants
+            WHERE identifier = ? OR email = ? OR mobile = ?
+            ORDER BY id DESC LIMIT 1
+            """,
+            (clean, clean, clean),
+        ).fetchone()
+    return _decode_grant_row(row) if row is not None else None
+
+
+def get_access_grant_by_id(
+    grant_id: int,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> dict[str, object] | None:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        row = _execute(
+            conn,
+            is_pg,
+            "SELECT * FROM user_access_grants WHERE id = ?",
+            (grant_id,),
+        ).fetchone()
+    return _decode_grant_row(row) if row is not None else None
+
+
+def list_access_grants(
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> list[dict[str, object]]:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        rows = _execute(
+            conn,
+            is_pg,
+            "SELECT * FROM user_access_grants ORDER BY updated_at DESC, id DESC",
+        ).fetchall()
+    return [_decode_grant_row(r) for r in rows]
+
+
+def set_access_grant_active(
+    grant_id: int,
+    is_active: bool,
+    now_iso: str | None = None,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> None:
+    init_db(db_path=db_path, db_url=db_url)
+    ts = now_iso or datetime.now().isoformat(timespec="seconds")
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(
+            conn,
+            is_pg,
+            "UPDATE user_access_grants SET is_active = ?, updated_at = ? WHERE id = ?",
+            (1 if is_active else 0, ts, grant_id),
+        )
+
+
+def delete_access_grant(
+    grant_id: int,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> None:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(conn, is_pg, "DELETE FROM user_access_grants WHERE id = ?", (grant_id,))
+
+
+def create_otp_challenge(
+    *,
+    identifier: str,
+    channel: str,
+    otp_hash: str,
+    salt: str,
+    expires_at: str,
+    max_attempts: int = 5,
+    now_iso: str | None = None,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> int:
+    """Invalidate older unconsumed challenges for identifier+channel and insert a new OTP challenge."""
+    init_db(db_path=db_path, db_url=db_url)
+    ts = now_iso or datetime.now().isoformat(timespec="seconds")
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(
+            conn,
+            is_pg,
+            "UPDATE otp_challenges SET consumed = 1 WHERE identifier = ? AND channel = ? AND consumed = 0",
+            (identifier, channel),
+        )
+        return _insert_returning_id(
+            conn,
+            is_pg,
+            """
+            INSERT INTO otp_challenges (
+                identifier, channel, otp_hash, salt, attempts, max_attempts,
+                consumed, expires_at, created_at
+            ) VALUES (?, ?, ?, ?, 0, ?, 0, ?, ?)
+            """,
+            (identifier, channel, otp_hash, salt, int(max_attempts), expires_at, ts),
+        )
+
+
+def get_latest_otp_challenge(
+    identifier: str,
+    channel: str | None = None,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> dict[str, object] | None:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        if channel:
+            row = _execute(
+                conn,
+                is_pg,
+                "SELECT * FROM otp_challenges WHERE identifier = ? AND channel = ? ORDER BY id DESC LIMIT 1",
+                (identifier, channel),
+            ).fetchone()
+        else:
+            row = _execute(
+                conn,
+                is_pg,
+                "SELECT * FROM otp_challenges WHERE identifier = ? ORDER BY id DESC LIMIT 1",
+                (identifier,),
+            ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def increment_otp_attempts(
+    challenge_id: int,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> None:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(
+            conn,
+            is_pg,
+            "UPDATE otp_challenges SET attempts = attempts + 1 WHERE id = ?",
+            (challenge_id,),
+        )
+
+
+def consume_otp_challenge(
+    challenge_id: int,
+    db_path: Path | None = None,
+    db_url: str | None = None,
+) -> None:
+    init_db(db_path=db_path, db_url=db_url)
+    with _db_session(db_path=db_path, db_url=db_url) as (conn, is_pg):
+        _execute(
+            conn,
+            is_pg,
+            "UPDATE otp_challenges SET consumed = 1 WHERE id = ?",
+            (challenge_id,),
+        )

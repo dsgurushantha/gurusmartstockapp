@@ -204,6 +204,36 @@ h1, h2, h3, .hero-title, div[data-testid="stMetricValue"] {
     color: var(--guru-fg-muted, #475569);
     margin: 0.12rem 0 0.38rem 0.15rem;
 }
+.guru-otp-box {
+    background: linear-gradient(135deg, #080808 0%, #0F172A 68%, #1A6AFF 145%);
+    border: 1.5px solid rgba(96, 165, 250, 0.65);
+    border-radius: 18px;
+    padding: 0.95rem 1.2rem;
+    margin: 0.55rem 0 0.75rem 0;
+    color: #FFFFFF !important;
+    box-shadow: 0 10px 26px rgba(8, 8, 8, 0.24), 0 0 18px rgba(26, 106, 255, 0.18);
+}
+.guru-otp-box .otp-kicker {
+    font-size: 0.70rem;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: #FFC55D !important;
+    margin-bottom: 0.22rem;
+}
+.guru-otp-box .otp-code {
+    font-family: 'Space Grotesk', 'JetBrains Mono', monospace;
+    font-size: 1.95rem;
+    font-weight: 800;
+    letter-spacing: 0.24em;
+    color: #FFFFFF !important;
+    line-height: 1.2;
+}
+.guru-otp-box .otp-meta {
+    font-size: 0.76rem;
+    color: rgba(241, 245, 249, 0.90) !important;
+    margin-top: 0.28rem;
+}
 .guru-beacon-dot {
     display: inline-block;
     width: 8px;
