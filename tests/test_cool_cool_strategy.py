@@ -288,3 +288,12 @@ def test_nifty100_preset_icons_persistence_and_cool_ui(tmp_path: Path) -> None:
 
         assert "cool_cool_df" in df_by_key
         assert set(df_by_key["cool_cool_df"]["symbol"]) == {"IOC", "WIPRO"}
+
+        # Toggle Light -> Dark mode cleanly via main topbar toggle button
+        t_btn = at.button(key="main_theme_toggle")
+        assert "Dark" in t_btn.label
+        t_btn.click().run()
+        assert not at.exception
+        assert "Light" in at.button(key="main_theme_toggle").label
+        saved_mode = storage.load_user_plan("ui_theme_mode", user_id=storage.DEFAULT_USER_ID, db_path=temp_db)
+        assert saved_mode is not None and saved_mode.get("mode") == "dark"

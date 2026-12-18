@@ -54,7 +54,9 @@ if not hasattr(_ui_theme, "inject_view_tab_icons"):
     importlib.reload(_ui_theme)
 inject_global_theme = _ui_theme.inject_global_theme
 inject_view_tab_icons = getattr(_ui_theme, "inject_view_tab_icons", lambda *_a, **_kw: None)
+install_themed_echarts = getattr(_ui_theme, "install_themed_echarts", lambda: None)
 render_hero_banner = _ui_theme.render_hero_banner
+render_omni_topbar = getattr(_ui_theme, "render_omni_topbar", lambda *_a, **_kw: None)
 render_sidebar_brand = _ui_theme.render_sidebar_brand
 from nifty_rsi.table_pinning import install_pinned_dataframe, install_stale_notice
 
@@ -66,6 +68,7 @@ st.set_page_config(
 
 install_pinned_dataframe()
 install_stale_notice()
+install_themed_echarts()
 
 
 @st.cache_resource(show_spinner=False)
@@ -75,14 +78,37 @@ def _warm_db() -> bool:
 
 
 _warm_db()
-inject_global_theme()
 current_user = require_user()
+
+theme_state_key = f"ui_theme_mode::{current_user.user_id}"
+if theme_state_key not in st.session_state:
+    saved_theme = storage.load_user_plan("ui_theme_mode", user_id=current_user.user_id)
+    st.session_state[theme_state_key] = (
+        str(saved_theme.get("mode", "light")).lower()
+        if isinstance(saved_theme, dict) and saved_theme.get("mode") in ("light", "dark")
+        else "light"
+    )
+
+
+def _toggle_ui_theme() -> None:
+    cur = st.session_state.get(theme_state_key, "light")
+    nxt = "dark" if cur == "light" else "light"
+    st.session_state[theme_state_key] = nxt
+    storage.save_user_plan("ui_theme_mode", {"mode": nxt}, user_id=current_user.user_id)
+
+
+theme_mode: str = st.session_state[theme_state_key]
+inject_global_theme(theme_mode)
 
 if "active_view" not in st.session_state:
     st.session_state.active_view = STRATEGIES[0].key
 
 with st.sidebar:
     render_sidebar_brand(storage.get_backend_name())
+    sb_theme_lbl = "☀️ Switch to Light Mode" if theme_mode == "dark" else "🌙 Switch to Dark Mode"
+    if st.button(sb_theme_lbl, key="sidebar_theme_toggle", width="stretch"):
+        _toggle_ui_theme()
+        st.rerun()
     with st.expander("Current Strategies", expanded=True):
         with st.expander("RSI & EMA tracker", expanded=True):
             for strategy in STRATEGIES:
@@ -251,7 +277,7 @@ view_changed = last_view != active_view
 
 if view_changed:
     stale_css_slot.markdown(
-        "<style>section[data-testid='stMain'] [data-stale='true']{display:none!important;}</style>",
+        "<style>[data-testid='stMain'] [data-stale='true']{display:none!important;}</style>",
         unsafe_allow_html=True,
     )
     active_slot_idx = 1 - active_slot_idx
@@ -309,7 +335,56 @@ def _render_active_banner(view_key: str) -> None:
 target_slot = slot_0 if active_slot_idx == 0 else slot_1
 with target_slot.container(key=f"view_root_{active_view}"):
     inject_view_tab_icons(active_view)
+    view_title = (
+        "Admin Overview"
+        if active_view == "admin"
+        else (
+            FUNDAMENTAL_STRATEGY.title
+            if active_view == FUNDAMENTAL_STRATEGY.key
+            else (
+                GURU_NAV_BY_KEY[active_view].title
+                if active_view in GURU_NAV_BY_KEY
+                else STRATEGY_BY_KEY.get(active_view, STRATEGIES[0]).title
+            )
+        )
+    )
+    c_bar, c_theme = st.columns([5.2, 1.15], vertical_alignment="center")
+    with c_bar:
+        render_omni_topbar(view_title, storage.get_backend_name())
+    with c_theme:
+        top_theme_lbl = "☀️ Light" if theme_mode == "dark" else "🌙 Dark"
+        if st.button(
+            top_theme_lbl,
+            key="main_theme_toggle",
+            width="stretch",
+            help="Toggle between Light and Dark theme modes",
+        ):
+            _toggle_ui_theme()
+            st.rerun()
     _render_active_banner(active_view)
+
+    # Compact OmniAgent-style autonomous strategy agent quick-switcher
+    st.markdown(
+        '<div class="omni-section-kicker">Experience AI-First GURU Strategy Agents · Quick Switch</div>',
+        unsafe_allow_html=True,
+    )
+    with st.container(horizontal=True, vertical_alignment="center"):
+        for q_key, q_lbl, q_icon in (
+            ("cool_cool", "Cool Cool Agent", ":material/ac_unit:"),
+            ("nifty50", "RSI & EMA Agent", ":material/bolt:"),
+            ("nicolas_darvas", "Magic BOX Agent", ":material/inventory_2:"),
+            (FUNDAMENTAL_STRATEGY.key, "Fundamental Agent", ":material/analytics:"),
+            ("my_holdings", "Holdings Vault", ":material/account_balance_wallet:"),
+        ):
+            if st.button(
+                q_lbl,
+                key=f"omni_quick_{q_key}",
+                icon=q_icon,
+                type="primary" if active_view == q_key else "secondary",
+            ):
+                if active_view != q_key:
+                    st.session_state.active_view = q_key
+                    st.rerun()
     if active_view == "admin" and current_user.is_admin:
         render_admin_page(current_user)
     elif active_view == FUNDAMENTAL_STRATEGY.key:

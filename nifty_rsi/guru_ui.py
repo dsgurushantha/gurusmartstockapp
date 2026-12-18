@@ -1375,12 +1375,12 @@ def render_etf_shop_page(user: CurrentUser) -> None:
                 def _zone_badge(z: str) -> str:
                     zl = z.lower()
                     if "green" in zl:
-                        return f"<span style='background:#dff3e7;color:#15803d;padding:2px 8px;border-radius:999px;font-weight:700;font-size:0.74rem;'>{z}</span>"
+                        return f"<span style='background:var(--guru-card-green-bg,#dff3e7);color:var(--guru-card-green-fg,#15803d);padding:2px 8px;border-radius:999px;font-weight:700;font-size:0.74rem;'>{z}</span>"
                     if "red" in zl:
-                        return f"<span style='background:#fbe0e0;color:#b91c1c;padding:2px 8px;border-radius:999px;font-weight:700;font-size:0.74rem;'>{z}</span>"
+                        return f"<span style='background:var(--guru-card-red-bg,#fbe0e0);color:var(--guru-card-red-fg,#b91c1c);padding:2px 8px;border-radius:999px;font-weight:700;font-size:0.74rem;'>{z}</span>"
                     return f"<span>{z}</span>"
 
-                def _card_block(title_txt: str, accent: str, head_bg: str, metric_hdr: str, items: list[dict[str, Any]], m_key: str, m_fmt: str) -> str:
+                def _card_block(title_txt: str, accent: str, border_rgba: str, head_bg: str, metric_hdr: str, items: list[dict[str, Any]], m_key: str, m_fmt: str) -> str:
                     rows_html = ""
                     for idx, r in enumerate(items, start=1):
                         val = r.get(m_key)
@@ -1400,10 +1400,10 @@ def render_etf_shop_page(user: CurrentUser) -> None:
                             f"<td style='padding:6px 9px;text-align:right;font-weight:700;'>{u_str}</td></tr>"
                         )
                     if not items:
-                        rows_html = "<tr><td colspan='6' style='padding:8px 10px;opacity:0.7;'>No qualifying ETFs yet.</td></tr>"
-                    th = "style='padding:6px 9px;text-align:left;font-size:0.73rem;font-weight:700;opacity:0.85;border-bottom:1px solid rgba(148,163,184,0.3);'"
+                        rows_html = "<tr><td colspan='6' style='padding:8px 10px;opacity:0.82;'>No qualifying ETFs yet.</td></tr>"
+                    th = "style='padding:6px 9px;text-align:left;font-size:0.73rem;font-weight:700;opacity:0.9;border-bottom:1px solid rgba(148,163,184,0.3);'"
                     return (
-                        f"<div style='border:1.5px solid {accent}55;border-radius:12px;overflow:hidden;margin-bottom:0.85rem;'>"
+                        f"<div style='border:1.5px solid {border_rgba};border-radius:12px;overflow:hidden;margin-bottom:0.85rem;'>"
                         f"<div style='background:{head_bg};color:{accent};font-weight:800;padding:7px 12px;font-size:0.88rem;'>{title_txt}</div>"
                         f"<div style='overflow-x:auto;'><table style='width:100%;border-collapse:collapse;font-size:0.82rem;'>"
                         f"<thead><tr><th {th}>Rank</th><th {th}>{metric_hdr}</th><th {th}>ETF Code</th>"
@@ -1412,9 +1412,9 @@ def render_etf_shop_page(user: CurrentUser) -> None:
                     )
 
                 return (
-                    _card_block("🛒 Today Buy — Most Below 20 DMA", "#b4232f", "rgba(254,226,226,0.45)", "% vs 20 DMA", top["by_dma20"], "pct_vs_dma20", "+.2f")
-                    + _card_block("🛒 Today Buy — Lowest SRTV (CMP ÷ 124 DMA)", "#b4232f", "rgba(254,226,226,0.45)", "SRTV", top["by_srtv"], "srtv", ".4f")
-                    + _card_block("🛒 Today Buy — Closest to 52-Week Low", "#15803d", "rgba(220,252,231,0.45)", "% from 52W Low", top["by_low52"], "pct_vs_low", ".2f")
+                    _card_block("🛒 Today Buy — Most Below 20 DMA", "var(--guru-card-red-fg, #b4232f)", "rgba(220,38,38,0.42)", "var(--guru-card-red-bg, rgba(254,226,226,0.45))", "% vs 20 DMA", top["by_dma20"], "pct_vs_dma20", "+.2f")
+                    + _card_block("🛒 Today Buy — Lowest SRTV (CMP ÷ 124 DMA)", "var(--guru-card-red-fg, #b4232f)", "rgba(220,38,38,0.42)", "var(--guru-card-red-bg, rgba(254,226,226,0.45))", "SRTV", top["by_srtv"], "srtv", ".4f")
+                    + _card_block("🛒 Today Buy — Closest to 52-Week Low", "var(--guru-card-green-fg, #15803d)", "rgba(22,163,74,0.42)", "var(--guru-card-green-bg, rgba(220,252,231,0.45))", "% from 52W Low", top["by_low52"], "pct_vs_low", ".2f")
                 )
 
             def _shop_post(rows: list[dict[str, Any]]) -> None:
@@ -1438,21 +1438,29 @@ def render_etf_shop_page(user: CurrentUser) -> None:
 
 def render_cool_cool_page(user: CurrentUser) -> None:
     """GURU COOL COOL STRATEGY: 50/100/200 DMA Bull Phase + CAR Rating + Separate Qualified Table + Holdings."""
+    from nifty_rsi.ui_theme import _load_static_data_uri
+
+    def _icon_img(fname: str) -> str:
+        u = _load_static_data_uri(fname)
+        return (
+            f'<img src="{u}" alt="" style="width:26px;height:26px;border-radius:7px;object-fit:cover;'
+            'box-shadow:0 2px 8px rgba(0,0,0,0.45);flex-shrink:0;" />'
+            if u
+            else ""
+        )
+
     concept_html = (
         '<div class="cool-concept-strip">'
         '<div class="cool-concept-card">'
-        '<div class="cc-label">1 · Triple DMA Stack</div>'
-        '<div class="cc-title">50 / 100 / 200 DMA</div>'
+        f'<div class="cc-head">{_icon_img("icon_strategy.jpg")}<div><div class="cc-label">1 · Triple DMA Stack</div><div class="cc-title">50 / 100 / 200 DMA</div></div></div>'
         '<div class="cc-desc">Price &gt; all 3 DMAs with 0.01% &lt; Δ200 DMA &lt; 10% identifies early <b>🟢 BULL PHASE</b> leaders.</div>'
         "</div>"
         '<div class="cool-concept-card">'
-        '<div class="cc-label">2 · CAR Algorithm</div>'
-        '<div class="cc-title">Cumulative Average Rule</div>'
+        f'<div class="cc-head">{_icon_img("icon_cool.jpg")}<div><div class="cc-label">2 · CAR Algorithm</div><div class="cc-title">Cumulative Average Rule</div></div></div>'
         '<div class="cc-desc">Cumulative closing average since 364-day High strictly rising for 10 sessions → <b>Buy/Average Out</b>.</div>'
         "</div>"
         '<div class="cool-concept-card">'
-        '<div class="cc-label">3 · 52W &amp; GTT Execution</div>'
-        '<div class="cc-title">CAR Qualified + 52W Range</div>'
+        f'<div class="cc-head">{_icon_img("icon_holdings.jpg")}<div><div class="cc-label">3 · 52W &amp; GTT Execution</div><div class="cc-title">CAR Qualified + 52W Range</div></div></div>'
         '<div class="cc-desc">Sorted by <b>Buy/Average Out</b> first &amp; <b>52W Low Date</b> descending via official NSE API / MCP data.</div>'
         "</div>"
         "</div>"

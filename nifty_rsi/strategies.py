@@ -1156,16 +1156,16 @@ def _portfolio_banner_html(strategy_title: str, snap: dict[str, object]) -> str:
 
     if has_prices:
         pos = virt_pnl >= 0
-        brd = "#16a34a" if pos else "#dc2626"
-        bg = "rgba(22, 163, 74, 0.12)" if pos else "rgba(220, 38, 38, 0.12)"
-        txt = "#15803d" if pos else "#dc2626"
+        brd = "var(--guru-pos, #16a34a)" if pos else "var(--guru-neg, #dc2626)"
+        bg = "var(--guru-pos-bg, rgba(22, 163, 74, 0.12))" if pos else "var(--guru-neg-bg, rgba(220, 38, 38, 0.12))"
+        txt = "var(--guru-pos, #15803d)" if pos else "var(--guru-neg, #dc2626)"
         pnl_str = f"₹{virt_pnl:+,.2f} &nbsp; ({virt_pct:+.2f}%)"
         price_note = f"{priced_cnt} of {open_sym_cnt} open symbol(s) priced"
         cur_str = f"₹{cur_val:,.2f}"
     else:
-        brd = "#64748b"
-        bg = "rgba(100, 116, 139, 0.10)"
-        txt = "#64748b"
+        brd = "var(--guru-fg-muted, #64748b)"
+        bg = "rgba(100, 116, 139, 0.12)"
+        txt = "var(--guru-fg-muted, #64748b)"
         pnl_str = "—"
         price_note = "Click Refresh Now to load live NSE prices"
         cur_str = "—"
@@ -1204,7 +1204,7 @@ def _portfolio_kpi_strip_html(snap: dict[str, object]) -> str:
     net_qty = float(snap["net_qty"])
     sold_qty = float(snap["sold_qty"])
 
-    vpnl_c = "#16a34a" if virt_pnl >= 0 else "#dc2626"
+    vpnl_c = "var(--guru-pos, #16a34a)" if virt_pnl >= 0 else "var(--guru-neg, #dc2626)"
     vpnl_str = f"₹{virt_pnl:+,.2f}" if has_prices else "—"
     vpnl_sub = f"{virt_pct:+.2f}%" if has_prices else "Awaiting price"
     bkd_str = f"₹{booked:+,.2f}" if int(snap["sell_count"]) > 0 else "₹0.00"
@@ -1286,9 +1286,10 @@ def _sell_summary_card_html(sells: list[dict[str, object]], total_booked: float)
         g["invest"] = float(g["invest"]) + bp * sq
 
     pos = total_booked >= 0
-    brd = "#16a34a" if pos else "#dc2626"
-    bg = "rgba(22, 163, 74, 0.12)" if pos else "rgba(220, 38, 38, 0.12)"
-    txt = "#15803d" if pos else "#dc2626"
+    brd = "var(--guru-pos, #16a34a)" if pos else "var(--guru-neg, #dc2626)"
+    brd_fade = "rgba(22, 163, 74, 0.28)" if pos else "rgba(220, 38, 38, 0.28)"
+    bg = "var(--guru-pos-bg, rgba(22, 163, 74, 0.12))" if pos else "var(--guru-neg-bg, rgba(220, 38, 38, 0.12))"
+    txt = "var(--guru-pos, #15803d)" if pos else "var(--guru-neg, #dc2626)"
     icon = "✅" if pos else "❌"
 
     sym_lines = []
@@ -1305,9 +1306,9 @@ def _sell_summary_card_html(sells: list[dict[str, object]], total_booked: float)
         sym_lines.append(
             f'<div style="margin-bottom:4px;">'
             f'<span style="font-weight:700;color:{brd};">{sym}</span> '
-            f'<span style="opacity:0.75;font-size:0.78rem;">{g["company"]}</span> · '
+            f'<span style="opacity:0.84;font-size:0.78rem;">{g["company"]}</span> · '
             f'<span style="color:{txt};font-weight:700;">₹{proceeds:+,.2f} ({gain_pct:+.1f}%)</span> · '
-            f'<span style="font-size:0.76rem;opacity:0.78;">{txn_detail}</span></div>'
+            f'<span style="font-size:0.76rem;opacity:0.84;">{txn_detail}</span></div>'
         )
 
     total_cost = sum(float(g["invest"]) for g in groups.values())
@@ -1321,8 +1322,8 @@ def _sell_summary_card_html(sells: list[dict[str, object]], total_booked: float)
         ppu = sp - bp
         gain_amt = ppu * sq
         gain_pct_r = (ppu / bp * 100.0) if bp > 0 else 0.0
-        g_clr = "#16a34a" if gain_amt >= 0 else "#dc2626"
-        td = f'style="padding:5px 8px;font-size:0.76rem;border-bottom:1px solid {brd}25;white-space:nowrap;"'
+        g_clr = "var(--guru-pos, #16a34a)" if gain_amt >= 0 else "var(--guru-neg, #dc2626)"
+        td = f'style="padding:5px 8px;font-size:0.76rem;border-bottom:1px solid {brd_fade};white-space:nowrap;"'
         detail_rows.append(
             f"<tr><td {td}><b>{s['symbol']}</b></td>"
             f"<td {td}>{s.get('sell_date', '—')}</td>"
@@ -1334,17 +1335,17 @@ def _sell_summary_card_html(sells: list[dict[str, object]], total_booked: float)
             f"<td {td}><span style='color:{g_clr};'>{gain_pct_r:+.2f}%</span></td></tr>"
         )
 
-    th = f'style="padding:5px 8px;text-align:left;font-size:0.72rem;font-weight:700;opacity:0.78;border-bottom:1px solid {brd}40;white-space:nowrap;"'
+    th = f'style="padding:5px 8px;text-align:left;font-size:0.72rem;font-weight:700;opacity:0.86;border-bottom:1px solid {brd_fade};white-space:nowrap;"'
     return (
         f'<div style="background:{bg};border:1.5px solid {brd};border-radius:12px;padding:1rem 1.2rem;margin-bottom:0.6rem;">'
         f'<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;">'
         f'<div><div style="font-size:0.76rem;font-weight:800;color:{brd};text-transform:uppercase;">{icon} Total Booked Proceeds</div>'
-        f'<div style="font-size:0.8rem;opacity:0.78;">{len(sells)} SELL txn(s) · {len(groups)} symbol(s)</div></div>'
+        f'<div style="font-size:0.8rem;opacity:0.84;">{len(sells)} SELL txn(s) · {len(groups)} symbol(s)</div></div>'
         f'<div style="text-align:right;"><div style="font-size:1.5rem;font-weight:900;color:{txt};">₹{total_booked:+,.2f}</div>'
-        f'<div style="font-size:0.76rem;opacity:0.78;">{pct_total:+.2f}% on sold cost (net gain ₹{total_booked - total_cost:+,.2f})</div></div></div>'
-        f'<div style="margin-top:0.7rem;padding-top:0.6rem;border-top:1px solid {brd}40;font-size:0.78rem;line-height:1.6;">'
+        f'<div style="font-size:0.76rem;opacity:0.84;">{pct_total:+.2f}% on sold cost (net gain ₹{total_booked - total_cost:+,.2f})</div></div></div>'
+        f'<div style="margin-top:0.7rem;padding-top:0.6rem;border-top:1px solid {brd_fade};font-size:0.78rem;line-height:1.6;">'
         + "".join(sym_lines)
-        + f'<details style="margin-top:0.65rem;padding-top:0.5rem;border-top:1px solid {brd}35;">'
+        + f'<details style="margin-top:0.65rem;padding-top:0.5rem;border-top:1px solid {brd_fade};">'
         f'<summary style="cursor:pointer;font-size:0.78rem;font-weight:700;">📋 View {len(sells)} transaction detail(s)</summary>'
         f'<div style="margin-top:0.5rem;overflow-x:auto;"><table style="width:100%;border-collapse:collapse;min-width:520px;">'
         f'<thead><tr><th {th}>Symbol</th><th {th}>Sell Date</th><th {th}>Buy Price</th><th {th}>Sell Price</th>'
@@ -1368,13 +1369,13 @@ def _signal_holding_card_html(stat: dict[str, object]) -> str:
     above = pct is not None and float(pct) > SIGNAL_THRESHOLD_PCT
     neg = pnl is not None and float(pnl) < 0
     if above:
-        brd, bg, txt, sig = "#dc2626", "rgba(220,38,38,0.12)", "#dc2626", "🔴 Book Profit"
+        brd, brd_fade, bg, txt, sig = "var(--guru-neg, #dc2626)", "rgba(220,38,38,0.32)", "var(--guru-neg-bg, rgba(220,38,38,0.12))", "var(--guru-neg, #dc2626)", "🔴 Book Profit"
     elif neg:
-        brd, bg, txt, sig = "#dc2626", "rgba(220,38,38,0.12)", "#dc2626", "🟢 Averaging Zone"
+        brd, brd_fade, bg, txt, sig = "var(--guru-neg, #dc2626)", "rgba(220,38,38,0.32)", "var(--guru-neg-bg, rgba(220,38,38,0.12))", "var(--guru-neg, #dc2626)", "🟢 Averaging Zone"
     elif pnl is not None:
-        brd, bg, txt, sig = "#16a34a", "rgba(22,163,74,0.12)", "#15803d", "🟢 Averaging Zone"
+        brd, brd_fade, bg, txt, sig = "var(--guru-pos, #16a34a)", "rgba(22,163,74,0.32)", "var(--guru-pos-bg, rgba(22,163,74,0.12))", "var(--guru-pos, #15803d)", "🟢 Averaging Zone"
     else:
-        brd, bg, txt, sig = "#64748b", "rgba(100,116,139,0.10)", "#64748b", "⏳ Awaiting Price"
+        brd, brd_fade, bg, txt, sig = "var(--guru-fg-muted, #64748b)", "rgba(100,116,139,0.28)", "rgba(100,116,139,0.12)", "var(--guru-fg-muted, #64748b)", "⏳ Awaiting Price"
 
     pnl_str = f"₹{float(pnl):+,.2f} ({float(pct):+.2f}%)" if (pnl is not None and pct is not None) else "Live price needed"
     price_str = f"₹{float(live):,.2f}" if live else "—"
@@ -1383,11 +1384,11 @@ def _signal_holding_card_html(stat: dict[str, object]) -> str:
         f'<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.5rem;">'
         f'<div><div style="font-size:1.15rem;font-weight:800;color:{brd};">{sym} '
         f'<span style="font-size:0.65rem;padding:1px 6px;border-radius:4px;border:1px solid {brd};">{lots_cnt} lot(s)</span></div>'
-        f'<div style="font-size:0.8rem;opacity:0.78;">{name}</div>'
-        f'<div style="font-size:0.75rem;opacity:0.75;margin-top:2px;">Avg ₹{avg_bp:,.2f} · Net {net_qty:,.4g} · Base ₹{base_cost:,.2f} · Since {earliest or "—"}</div></div>'
+        f'<div style="font-size:0.8rem;opacity:0.86;">{name}</div>'
+        f'<div style="font-size:0.75rem;opacity:0.84;margin-top:2px;">Avg ₹{avg_bp:,.2f} · Net {net_qty:,.4g} · Base ₹{base_cost:,.2f} · Since {earliest or "—"}</div></div>'
         f'<div style="text-align:right;"><div style="font-size:1rem;font-weight:800;color:{txt};">{pnl_str}</div>'
-        f'<div style="font-size:0.78rem;opacity:0.8;">{sig} · Open @ {price_str}</div></div></div>'
-        f'<div style="display:flex;gap:0.5rem;margin-top:0.6rem;padding-top:0.5rem;border-top:1px solid {brd}40;">'
+        f'<div style="font-size:0.78rem;opacity:0.86;">{sig} · Open @ {price_str}</div></div></div>'
+        f'<div style="display:flex;gap:0.5rem;margin-top:0.6rem;padding-top:0.5rem;border-top:1px solid {brd_fade};">'
         f'<a href="https://www.tradingview.com/chart/?symbol=NSE:{quote(sym)}" target="_blank" '
         f'style="font-size:0.76rem;font-weight:700;color:{brd};border:1px solid {brd};border-radius:6px;padding:0.2rem 0.65rem;text-decoration:none;">📈 TradingView</a>'
         f'<a href="https://www.nseindia.in/get-quotes/equity?symbol={quote(sym)}" target="_blank" '
@@ -1708,21 +1709,21 @@ def render_holdings_tab(
                 cur_val_str = f"₹{float(cur_v):,.2f}" if cur_v is not None else "—"
                 if pnl is not None and pnl_pct is not None:
                     pos = float(pnl) >= 0
-                    p_fg = "#15803d" if pos else "#dc2626"
-                    p_bg = "rgba(22,163,74,0.14)" if pos else "rgba(220,38,38,0.14)"
+                    p_fg = "var(--guru-pos, #15803d)" if pos else "var(--guru-neg, #dc2626)"
+                    p_bg = "var(--guru-pos-bg, rgba(22,163,74,0.14))" if pos else "var(--guru-neg-bg, rgba(220,38,38,0.14))"
                     pnl_html = f"<span style='font-weight:800;color:{p_fg};background:{p_bg};padding:2px 6px;border-radius:4px;'>₹{float(pnl):+,.2f} ({float(pnl_pct):+.2f}%)</span>"
                 else:
-                    pnl_html = "<span style='opacity:0.7;'>⏳ Refresh for P&L</span>"
+                    pnl_html = "<span style='opacity:0.82;'>⏳ Refresh for P&L</span>"
 
                 if q_sell > 0 and live is not None:
                     rem_after = max(0.0, net_q - q_sell)
                     q_label = f"Sell All ({int(net_q)})" if q_sell >= net_q else f"{q_sell}"
                     q_sub = "Full profit locked" if q_sell >= net_q else f"({rem_after:,.4g} remain after)"
-                    q_clr = "#7c3aed"
+                    q_clr = "var(--guru-purple, #7c3aed)"
                 elif live is not None:
-                    q_label, q_sub, q_clr = "—", "Not in profit", "#dc2626"
+                    q_label, q_sub, q_clr = "—", "Not in profit", "var(--guru-neg, #dc2626)"
                 else:
-                    q_label, q_sub, q_clr = "—", "Refresh for price", "#64748b"
+                    q_label, q_sub, q_clr = "—", "Refresh for price", "var(--guru-fg-muted, #64748b)"
 
                 c1, c2, c3, c4, c5, c6, c7, c8, c9 = st.columns([2, 1.5, 1.5, 1, 1.7, 1.7, 2, 1.8, 1])
                 c1.markdown(f"**{sym}**  \n<small>{company} · {lot_cnt} lot(s)</small>", unsafe_allow_html=True)

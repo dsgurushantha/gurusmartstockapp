@@ -4,71 +4,71 @@
 [theme]
 showWidgetBorder = true
 showSidebarBorder = true
-baseRadius = "6px"
-buttonRadius = "6px"
-font = "'Inter':https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
-headingFont = "'Inter':https://fonts.googleapis.com/css2?family=Inter:wght@600;700&display=swap"
+baseRadius = "14px"
+buttonRadius = "999px"
+font = "'DM Sans':https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap"
+headingFont = "'Space Grotesk':https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600;700&display=swap"
 codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap"
 baseFontSize = 14
 baseFontWeight = 400
 codeFontSize = "13px"
-headingFontSizes = ["28px", "22px", "18px", "16px", "14px", "12px"]
-headingFontWeights = [700, 600, 600, 600, 500, 500]
+headingFontSizes = ["30px", "22px", "18px", "16px", "14px", "12px"]
+headingFontWeights = [700, 700, 600, 600, 500, 500]
 linkUnderline = false
 paddingTop = "0.5rem"
 paddingBottom = "3rem"
 
 [theme.light]
-primaryColor = "#1D4ED8"
-backgroundColor = "#F8FAFC"
-secondaryBackgroundColor = "#EFF4FB"
-codeBackgroundColor = "#F1F5F9"
-textColor = "#0F172A"
-linkColor = "#1D4ED8"
-borderColor = "#CBD5E1"
-codeTextColor = "#334155"
+primaryColor = "#1A6AFF"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F5F6F8"
+codeBackgroundColor = "#F0F2F5"
+textColor = "#080808"
+linkColor = "#1A6AFF"
+borderColor = "#D4D6DC"
+codeTextColor = "#151414"
 greenColor = "#059669"
 redColor = "#DC2626"
 yellowColor = "#D97706"
-orangeColor = "#EA580C"
-blueColor = "#1D4ED8"
-violetColor = "#7C3AED"
-grayColor = "#64748B"
+orangeColor = "#EA6020"
+blueColor = "#1A6AFF"
+violetColor = "#3234AC"
+grayColor = "#6E6E6E"
 chartCategoricalColors = [
-    "#1D4ED8",
+    "#1A6AFF",
+    "#EA6020",
     "#059669",
-    "#7C3AED",
-    "#DC2626",
+    "#3234AC",
     "#D97706",
-    "#0284C7",
-    "#64748B",
-    "#EA580C",
+    "#080808",
+    "#6E6E6E",
+    "#FA854F",
 ]
 chartSequentialColors = [
-    "#F0F9FF",
-    "#E0F2FE",
-    "#BAE6FD",
-    "#7DD3FC",
-    "#38BDF8",
-    "#0EA5E9",
-    "#0284C7",
-    "#0369A1",
-    "#075985",
-    "#0C4A6E",
+    "#F0F5FF",
+    "#DBEAFE",
+    "#BFDBFE",
+    "#93C5FD",
+    "#60A5FA",
+    "#3B82F6",
+    "#1A6AFF",
+    "#1155CC",
+    "#0C3F99",
+    "#080808",
 ]
-dataframeBorderColor = "#CBD5E1"
-dataframeHeaderBackgroundColor = "#E2E8F0"
-dataframeHeaderTextColor = "#0F172A"
+dataframeBorderColor = "#D4D6DC"
+dataframeHeaderBackgroundColor = "#F0F2F5"
+dataframeHeaderTextColor = "#080808"
 
 [theme.dark]
-primaryColor = "#2563EB"
-backgroundColor = "#0F172A"
-secondaryBackgroundColor = "#1E293B"
-codeBackgroundColor = "#1E293B"
-textColor = "#F1F5F9"
+primaryColor = "#1A6AFF"
+backgroundColor = "#080808"
+secondaryBackgroundColor = "#141418"
+codeBackgroundColor = "#18181D"
+textColor = "#FFFFFF"
 linkColor = "#60A5FA"
-borderColor = "#334155"
-codeTextColor = "#CBD5E1"
+borderColor = "#2A2B32"
+codeTextColor = "#E5E7EB"
 greenColor = "#34D399"
 redColor = "#F87171"
 yellowColor = "#FBBF24"

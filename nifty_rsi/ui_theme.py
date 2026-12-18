@@ -26,10 +26,12 @@ def _load_static_data_uri(filename: str) -> str:
 
 GLOBAL_UI_CSS = """
 <style>
-/* ── Luminous Keyframe Animations ─────────────────────────────────────────── */
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=DM+Sans:wght@400;500;600;700&display=swap');
+
+/* ── OmniAgent Editorial Animations ────────────────────────────────────────── */
 @keyframes guruBeaconPulse {
-    0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.75); }
-    50%      { transform: scale(1.18); box-shadow: 0 0 12px 5px rgba(52, 211, 153, 0.25); }
+    0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(234, 96, 32, 0.72); }
+    50%      { transform: scale(1.16); box-shadow: 0 0 12px 4px rgba(26, 106, 255, 0.35); }
 }
 @keyframes guruSweep {
     0%   { transform: translateX(-120%) skewX(-18deg); }
@@ -37,138 +39,232 @@ GLOBAL_UI_CSS = """
     100% { transform: translateX(220%) skewX(-18deg); }
 }
 @keyframes guruAuraFloat {
-    0%, 100% { box-shadow: 0 10px 30px rgba(29, 78, 216, 0.25), 0 0 22px rgba(56, 189, 248, 0.16); }
-    50%      { box-shadow: 0 12px 36px rgba(16, 185, 129, 0.28), 0 0 30px rgba(124, 58, 237, 0.22); }
+    0%, 100% { box-shadow: 0 10px 28px rgba(8, 8, 8, 0.30), 0 0 22px rgba(26, 106, 255, 0.18); }
+    50%      { box-shadow: 0 14px 34px rgba(26, 106, 255, 0.28), 0 0 24px rgba(234, 96, 32, 0.16); }
 }
 
-/* ── Typography & Smooth Layout ───────────────────────────────────────────── */
-section[data-testid="stMain"] .block-container {
-    padding-top: 1.05rem !important;
+/* ── Typography & Smooth Editorial Layout (omniagent.in signature) ─────────── */
+html, body, [class*="css"] {
+    font-family: 'DM Sans', 'Inter', system-ui, -apple-system, sans-serif;
+}
+h1, h2, h3, .hero-title, div[data-testid="stMetricValue"] {
+    font-family: 'Space Grotesk', 'Inter', system-ui, sans-serif !important;
+    letter-spacing: -0.025em !important;
+}
+[data-testid="stMain"] .block-container {
+    padding-top: 0.85rem !important;
     padding-bottom: 2.5rem !important;
 }
+[data-testid="stAppViewContainer"] {
+    background-image: radial-gradient(rgba(15, 23, 42, 0.055) 1px, transparent 1px);
+    background-size: 22px 22px;
+}
+[data-testid="stMain"] [data-testid="stVerticalBlockBorderWrapper"] {
+    border-radius: 20px !important;
+    transition: box-shadow 0.22s ease, border-color 0.22s ease !important;
+}
+[data-testid="stMain"] [data-testid="stFileUploaderDropzone"] {
+    border-radius: 16px !important;
+    border-style: dashed !important;
+    transition: border-color 0.2s ease, background-color 0.2s ease !important;
+}
+[data-testid="stMain"] [data-testid="stFileUploaderDropzone"]:hover {
+    border-color: #1A6AFF !important;
+}
 
-/* ── Sidebar Brand Card & Luminous Status Pill ────────────────────────────── */
+/* ── OmniAgent Top Sticky Console Bar ──────────────────────────────────────── */
+.omni-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+    padding: 0.54rem 1.05rem;
+    margin-bottom: 0.82rem;
+    border-radius: 999px;
+    background: linear-gradient(95deg, #080808 0%, #121318 65%, #0f172a 100%);
+    border: 1px solid rgba(26, 106, 255, 0.34);
+    box-shadow: 0 10px 28px rgba(8, 8, 8, 0.20), 0 0 18px rgba(26, 106, 255, 0.12);
+    color: #ffffff;
+}
+.omni-topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+}
+.omni-brand-word {
+    font-family: 'Space Grotesk', sans-serif;
+    font-weight: 700;
+    font-size: 0.95rem;
+    letter-spacing: -0.02em;
+    color: #ffffff;
+}
+.omni-brand-tag {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: #93C5FD;
+    background: rgba(26, 106, 255, 0.20);
+    border: 1px solid rgba(96, 165, 250, 0.50);
+    padding: 0.14rem 0.55rem;
+    border-radius: 999px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+.omni-topbar-pills {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.42rem;
+}
+.omni-top-pill {
+    font-size: 0.71rem;
+    font-weight: 600;
+    color: #e5e7eb;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    padding: 0.18rem 0.62rem;
+    border-radius: 999px;
+}
+.omni-top-pill.spark {
+    color: #FFC55D;
+    border-color: rgba(234, 96, 32, 0.45);
+    background: rgba(234, 96, 32, 0.14);
+}
+
+/* ── Sidebar Brand Card & Pill Status ──────────────────────────────────────── */
 .guru-sidebar-brand {
     position: relative;
     overflow: hidden;
-    background: linear-gradient(135deg, #0f172a 0%, #1d4ed8 52%, #047857 100%);
-    border-radius: 14px;
-    padding: 0.9rem 1rem;
-    margin-bottom: 0.55rem;
+    background: linear-gradient(135deg, #080808 0%, #151414 62%, #1A6AFF 135%);
+    border-radius: 20px;
+    padding: 0.95rem 1.05rem;
+    margin-bottom: 0.58rem;
     color: #ffffff;
-    border: 1px solid rgba(96, 165, 250, 0.45);
-    animation: guruAuraFloat 7s ease-in-out infinite;
+    border: 1px solid rgba(26, 106, 255, 0.42);
+    animation: guruAuraFloat 8s ease-in-out infinite;
 }
 .guru-sidebar-brand::after {
     content: "";
     position: absolute;
     top: 0; left: 0; width: 45%; height: 100%;
-    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.16), transparent);
-    animation: guruSweep 8s ease-in-out infinite;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.12), transparent);
+    animation: guruSweep 9s ease-in-out infinite;
     pointer-events: none;
 }
 .guru-sidebar-brand .brand-top {
     display: flex;
     align-items: center;
-    gap: 0.62rem;
+    gap: 0.65rem;
     position: relative;
     z-index: 1;
 }
 .guru-sidebar-brand .brand-title {
-    font-size: 0.98rem;
-    font-weight: 800;
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 1.02rem;
+    font-weight: 700;
     color: #ffffff;
     margin: 0;
     line-height: 1.2;
-    text-shadow: 0 1px 8px rgba(0, 0, 0, 0.45);
 }
 .guru-sidebar-brand .brand-sub {
     font-size: 0.71rem;
-    color: rgba(224, 242, 254, 0.9);
-    margin: 0.2rem 0 0 0;
+    color: rgba(255, 255, 255, 0.78);
+    margin: 0.22rem 0 0 0;
     letter-spacing: 0.03em;
 }
 .guru-status-pill {
     display: flex;
     align-items: center;
     gap: 0.48rem;
-    padding: 0.44rem 0.76rem;
-    border-radius: 10px;
-    font-size: 0.77rem;
+    padding: 0.42rem 0.85rem;
+    border-radius: 999px;
+    font-size: 0.75rem;
     font-weight: 700;
-    margin-bottom: 0.48rem;
+    margin-bottom: 0.52rem;
     transition: transform 0.18s ease, box-shadow 0.18s ease;
 }
 .guru-status-pill:hover {
     transform: translateY(-1px);
 }
 .guru-status-pill.pg {
-    background: linear-gradient(90deg, rgba(5, 150, 105, 0.18), rgba(16, 185, 129, 0.08));
-    color: #10b981;
-    border: 1px solid rgba(16, 185, 129, 0.42);
-    box-shadow: 0 0 14px rgba(16, 185, 129, 0.14);
+    background: var(--guru-pos-bg, rgba(5, 150, 105, 0.12));
+    color: var(--guru-pos, #047857);
+    border: 1px solid rgba(5, 150, 105, 0.40);
 }
 .guru-status-pill.sqlite {
-    background: linear-gradient(90deg, rgba(217, 119, 6, 0.18), rgba(245, 158, 11, 0.08));
-    color: #f59e0b;
-    border: 1px solid rgba(245, 158, 11, 0.42);
-    box-shadow: 0 0 14px rgba(245, 158, 11, 0.14);
+    background: rgba(234, 96, 32, 0.14);
+    color: var(--guru-orange, #C2410C);
+    border: 1px solid rgba(234, 96, 32, 0.42);
+}
+.omni-section-kicker {
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.10em;
+    text-transform: uppercase;
+    color: var(--guru-fg-muted, #475569);
+    margin: 0.12rem 0 0.38rem 0.15rem;
 }
 .guru-beacon-dot {
     display: inline-block;
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: #34d399;
+    background: #EA6020;
     animation: guruBeaconPulse 2.1s infinite ease-in-out;
-    margin-right: 6px;
+    margin-right: 7px;
     vertical-align: middle;
 }
 
-/* ── Illuminated Sidebar Navigation ───────────────────────────────────────── */
-section[data-testid="stSidebar"] [data-testid="stExpander"] [data-testid="stVerticalBlock"] {
-    gap: 0.22rem !important;
+/* ── OmniAgent Pill Sidebar Navigation ─────────────────────────────────────── */
+[data-testid="stSidebar"] [data-testid="stExpander"] [data-testid="stVerticalBlock"] {
+    gap: 0.25rem !important;
 }
-section[data-testid="stSidebar"] .stButton > button {
+[data-testid="stSidebar"] .stButton button {
     justify-content: flex-start !important;
     text-align: left !important;
-    border-radius: 9px !important;
-    padding: 0.44rem 0.78rem !important;
-    font-size: 0.85rem !important;
+    border-radius: 999px !important;
+    padding: 0.45rem 0.9rem !important;
+    font-size: 0.84rem !important;
+    font-weight: 500 !important;
     transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
-section[data-testid="stSidebar"] .stButton > button p {
+[data-testid="stSidebar"] .stButton button p {
     text-align: left !important;
     margin: 0 !important;
 }
-section[data-testid="stSidebar"] .stButton > button[kind="primary"] {
-    background: linear-gradient(95deg, #1d4ed8 0%, #2563eb 55%, #0284c7 100%) !important;
-    border: 1px solid rgba(125, 211, 252, 0.55) !important;
+[data-testid="stSidebar"] .stButton button[kind="primary"],
+[data-testid="stSidebar"] button[data-testid="stBaseButton-primary"] {
+    background: linear-gradient(95deg, #1A6AFF 0%, #1155CC 100%) !important;
+    border: 1px solid rgba(26, 106, 255, 0.85) !important;
     color: #ffffff !important;
     font-weight: 700 !important;
-    box-shadow: 0 4px 16px rgba(37, 99, 235, 0.38), 0 0 14px rgba(56, 189, 248, 0.25) !important;
+    box-shadow: 0 6px 20px rgba(26, 106, 255, 0.36) !important;
 }
-section[data-testid="stSidebar"] .stButton > button:not([kind="primary"]):hover {
-    background: rgba(37, 99, 235, 0.14) !important;
-    border-color: rgba(96, 165, 250, 0.55) !important;
-    box-shadow: 0 0 12px rgba(59, 130, 246, 0.18) !important;
+[data-testid="stSidebar"] .stButton button[kind="primary"] *,
+[data-testid="stSidebar"] button[data-testid="stBaseButton-primary"] * {
+    color: #ffffff !important;
+}
+[data-testid="stSidebar"] .stButton button:not([kind="primary"]):not([data-testid="stBaseButton-primary"]):hover {
+    background: rgba(26, 106, 255, 0.14) !important;
+    border-color: rgba(26, 106, 255, 0.55) !important;
     transform: translateX(3px);
 }
 
-/* ── Illuminated Hero Page Banner ─────────────────────────────────────────── */
+/* ── Obsidian & Cobalt Editorial Hero Banner ───────────────────────────────── */
 .guru-hero-banner {
     position: relative;
-    border-radius: 18px;
-    padding: 1.28rem 1.6rem;
-    margin-bottom: 1.1rem;
+    border-radius: 24px;
+    padding: 1.45rem 1.8rem;
+    margin-bottom: 1.05rem;
     display: flex;
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 1rem;
     color: #ffffff;
-    box-shadow: 0 14px 36px rgba(15, 23, 42, 0.28), 0 0 28px rgba(56, 189, 248, 0.18);
-    border: 1px solid rgba(148, 163, 184, 0.28);
+    background-color: #080808;
+    box-shadow: 0 18px 42px rgba(8, 8, 8, 0.22), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.14);
     background-size: cover;
     background-position: right center;
     background-repeat: no-repeat;
@@ -176,14 +272,14 @@ section[data-testid="stSidebar"] .stButton > button:not([kind="primary"]):hover 
     transition: transform 0.25s ease, box-shadow 0.25s ease;
 }
 .guru-hero-banner:hover {
-    box-shadow: 0 16px 40px rgba(15, 23, 42, 0.32), 0 0 34px rgba(56, 189, 248, 0.28);
+    box-shadow: 0 22px 48px rgba(8, 8, 8, 0.30), 0 0 28px rgba(26, 106, 255, 0.22);
 }
 .guru-hero-banner::after {
     content: "";
     position: absolute;
     top: 0; left: 0; width: 38%; height: 100%;
-    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.11), transparent);
-    animation: guruSweep 9s ease-in-out infinite;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.08), transparent);
+    animation: guruSweep 10s ease-in-out infinite;
     pointer-events: none;
 }
 .guru-hero-banner > div {
@@ -191,81 +287,106 @@ section[data-testid="stSidebar"] .stButton > button:not([kind="primary"]):hover 
     z-index: 1;
 }
 .guru-hero-banner.theme-tech {
-    background-color: #0b1630;
-    border-color: rgba(96, 165, 250, 0.42);
-    background-image: linear-gradient(105deg, rgba(11, 22, 48, 0.94) 0%, rgba(29, 78, 216, 0.72) 56%, rgba(15, 23, 42, 0.34) 100%);
+    background-color: #080808;
+    border-color: rgba(26, 106, 255, 0.42);
+    background-image: linear-gradient(100deg, rgba(8,8,8,0.96) 0%, rgba(15,23,42,0.86) 54%, rgba(26,106,255,0.34) 100%);
 }
 .guru-hero-banner.theme-fundamental {
-    background-color: #062b26;
-    border-color: rgba(52, 211, 153, 0.42);
-    background-image: linear-gradient(105deg, rgba(6, 43, 38, 0.94) 0%, rgba(4, 120, 87, 0.72) 56%, rgba(6, 78, 59, 0.32) 100%);
+    background-color: #080808;
+    border-color: rgba(97, 135, 65, 0.45);
+    background-image: linear-gradient(100deg, rgba(8,8,8,0.96) 0%, rgba(15,28,22,0.86) 54%, rgba(57,100,29,0.36) 100%);
 }
 .guru-hero-banner.theme-guru {
-    background-color: #16133d;
-    border-color: rgba(167, 139, 250, 0.45);
-    background-image: linear-gradient(105deg, rgba(22, 19, 61, 0.94) 0%, rgba(67, 56, 202, 0.74) 56%, rgba(30, 58, 138, 0.32) 100%);
+    background-color: #080808;
+    border-color: rgba(50, 52, 172, 0.48);
+    background-image: linear-gradient(100deg, rgba(8,8,8,0.96) 0%, rgba(22,20,48,0.86) 54%, rgba(50,52,172,0.38) 100%);
 }
 .guru-hero-banner.theme-etf {
-    background-color: #07292a;
-    border-color: rgba(45, 212, 191, 0.45);
-    background-image: linear-gradient(105deg, rgba(7, 41, 42, 0.94) 0%, rgba(15, 118, 110, 0.74) 56%, rgba(2, 132, 199, 0.32) 100%);
+    background-color: #080808;
+    border-color: rgba(26, 106, 255, 0.42);
+    background-image: linear-gradient(100deg, rgba(8,8,8,0.96) 0%, rgba(14,32,38,0.86) 54%, rgba(26,106,255,0.32) 100%);
 }
 .guru-hero-banner.theme-portfolio {
-    background-color: #141e18;
-    border-color: rgba(251, 191, 36, 0.45);
-    background-image: linear-gradient(105deg, rgba(15, 23, 42, 0.94) 0%, rgba(20, 83, 45, 0.78) 54%, rgba(180, 83, 9, 0.36) 100%);
+    background-color: #080808;
+    border-color: rgba(255, 197, 93, 0.45);
+    background-image: linear-gradient(100deg, rgba(8,8,8,0.96) 0%, rgba(26,24,18,0.86) 54%, rgba(234,96,32,0.30) 100%);
 }
 .guru-hero-banner.theme-cool {
-    background-color: #06182c;
-    border-color: rgba(34, 211, 238, 0.48);
-    background-image: linear-gradient(105deg, rgba(6, 24, 44, 0.95) 0%, rgba(14, 116, 144, 0.76) 54%, rgba(16, 185, 129, 0.34) 100%);
+    background-color: #080808;
+    border-color: rgba(26, 106, 255, 0.50);
+    background-image: linear-gradient(100deg, rgba(8,8,8,0.96) 0%, rgba(12,24,42,0.86) 54%, rgba(26,106,255,0.36) 100%);
 }
 .cool-concept-strip {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-    gap: 0.72rem;
-    margin: 0.45rem 0 0.85rem 0;
+    grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+    gap: 0.78rem;
+    margin: 0.45rem 0 0.9rem 0;
 }
 .cool-concept-card {
-    background: linear-gradient(135deg, rgba(15, 23, 42, 0.92) 0%, rgba(14, 116, 144, 0.34) 100%);
-    border: 1px solid rgba(56, 189, 248, 0.38);
-    border-radius: 14px;
-    padding: 0.78rem 0.95rem;
-    color: #f8fafc;
-    box-shadow: 0 6px 20px rgba(8, 47, 73, 0.22);
+    background: linear-gradient(155deg, #080808 0%, #151620 100%);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-top: 2px solid #1A6AFF;
+    border-radius: 20px;
+    padding: 0.92rem 1.08rem;
+    color: #ffffff;
+    box-shadow: 0 10px 26px rgba(8, 8, 8, 0.14);
+    transition: transform 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease;
+}
+.cool-concept-card:nth-child(2) {
+    border-top-color: #EA6020;
+}
+.cool-concept-card:nth-child(3) {
+    border-top-color: #10B981;
+}
+.cool-concept-card:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 16px 34px rgba(8, 8, 8, 0.24), 0 0 22px rgba(26, 106, 255, 0.16);
+}
+.cool-concept-card .cc-head {
+    display: flex;
+    align-items: center;
+    gap: 0.52rem;
+    margin-bottom: 0.24rem;
 }
 .cool-concept-card .cc-label {
-    font-size: 0.69rem;
+    font-size: 0.68rem;
     text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: #7dd3fc;
-    font-weight: 800;
-    margin-bottom: 0.2rem;
+    letter-spacing: 0.09em;
+    color: #FFC55D;
+    font-weight: 700;
+    margin-bottom: 0.08rem;
 }
 .cool-concept-card .cc-title {
-    font-size: 0.95rem;
-    font-weight: 800;
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 0.98rem;
+    font-weight: 700;
     color: #ffffff;
-    margin-bottom: 0.18rem;
+    margin-bottom: 0.2rem;
 }
 .cool-concept-card .cc-desc {
-    font-size: 0.75rem;
-    color: rgba(226, 232, 240, 0.88);
-    line-height: 1.35;
+    font-size: 0.76rem;
+    color: rgba(229, 231, 235, 0.86);
+    line-height: 1.4;
 }
 .cool-pick-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(205px, 1fr));
-    gap: 0.7rem;
-    margin: 0.35rem 0 0.9rem 0;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 0.75rem;
+    margin: 0.4rem 0 0.95rem 0;
 }
 .cool-pick-card {
-    background: linear-gradient(145deg, rgba(6, 78, 59, 0.92) 0%, rgba(15, 23, 42, 0.95) 100%);
-    border: 1px solid rgba(52, 211, 153, 0.52);
-    border-radius: 14px;
-    padding: 0.72rem 0.9rem;
+    background: linear-gradient(145deg, #080808 0%, #111827 100%);
+    border: 1px solid rgba(26, 106, 255, 0.36);
+    border-top: 2px solid #10B981;
+    border-radius: 20px;
+    padding: 0.82rem 1rem;
     color: #ffffff;
-    box-shadow: 0 6px 18px rgba(5, 150, 105, 0.22);
+    box-shadow: 0 8px 22px rgba(8, 8, 8, 0.16);
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+.cool-pick-card:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 14px 30px rgba(8, 8, 8, 0.25), 0 0 18px rgba(16, 185, 129, 0.22);
 }
 .cool-pick-card .pk-top {
     display: flex;
@@ -274,47 +395,49 @@ section[data-testid="stSidebar"] .stButton > button:not([kind="primary"]):hover 
     gap: 0.4rem;
 }
 .cool-pick-card .pk-sym {
-    font-size: 0.98rem;
-    font-weight: 800;
-    color: #ecfdf5;
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 1.02rem;
+    font-weight: 700;
+    color: #ffffff;
 }
 .cool-pick-card .pk-diff {
-    font-size: 0.76rem;
-    font-weight: 800;
+    font-size: 0.74rem;
+    font-weight: 700;
     color: #34d399;
     background: rgba(16, 185, 129, 0.16);
-    border: 1px solid rgba(52, 211, 153, 0.4);
-    padding: 0.1rem 0.45rem;
+    border: 1px solid rgba(52, 211, 153, 0.38);
+    padding: 0.12rem 0.5rem;
     border-radius: 999px;
 }
 .cool-pick-card .pk-meta {
     font-size: 0.74rem;
-    color: rgba(209, 250, 229, 0.88);
-    margin-top: 0.28rem;
-    line-height: 1.4;
+    color: rgba(229, 231, 235, 0.86);
+    margin-top: 0.3rem;
+    line-height: 1.42;
 }
 .guru-hero-banner .hero-crumb {
-    font-size: 0.73rem;
+    font-size: 0.72rem;
     text-transform: uppercase;
-    letter-spacing: 0.09em;
-    color: rgba(186, 230, 253, 0.92);
+    letter-spacing: 0.11em;
+    color: #FFC55D;
     font-weight: 700;
-    margin-bottom: 0.2rem;
+    margin-bottom: 0.25rem;
     display: flex;
     align-items: center;
 }
 .guru-hero-banner .hero-title {
-    font-size: 1.44rem;
-    font-weight: 800;
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 1.56rem;
+    font-weight: 700;
     color: #ffffff;
     margin: 0;
-    line-height: 1.2;
-    text-shadow: 0 2px 12px rgba(0, 0, 0, 0.45);
+    line-height: 1.18;
+    letter-spacing: -0.03em;
 }
 .guru-hero-banner .hero-sub {
-    font-size: 0.84rem;
-    color: rgba(241, 245, 249, 0.92);
-    margin: 0.3rem 0 0 0;
+    font-size: 0.86rem;
+    color: rgba(229, 231, 235, 0.90);
+    margin: 0.34rem 0 0 0;
 }
 .guru-hero-badges {
     display: flex;
@@ -323,122 +446,696 @@ section[data-testid="stSidebar"] .stButton > button:not([kind="primary"]):hover 
     align-items: center;
 }
 .guru-hero-pill {
-    background: rgba(15, 23, 42, 0.46);
+    background: rgba(255, 255, 255, 0.08);
     backdrop-filter: blur(8px);
-    border: 1px solid rgba(186, 230, 253, 0.38);
-    box-shadow: 0 0 12px rgba(56, 189, 248, 0.22);
+    border: 1px solid rgba(255, 255, 255, 0.20);
     color: #ffffff;
-    padding: 0.26rem 0.72rem;
+    padding: 0.28rem 0.78rem;
     border-radius: 999px;
     font-size: 0.74rem;
-    font-weight: 700;
+    font-weight: 600;
     white-space: nowrap;
-    transition: transform 0.16s ease, box-shadow 0.16s ease;
+    transition: transform 0.16s ease, border-color 0.16s ease;
 }
 .guru-hero-pill:hover {
     transform: translateY(-1px);
-    box-shadow: 0 0 18px rgba(56, 189, 248, 0.48);
+    border-color: #1A6AFF;
 }
 
-/* ── Illuminated Interactive Metric Cards ─────────────────────────────────── */
+/* ── OmniAgent Bento Metric Cards ──────────────────────────────────────────── */
 div[data-testid="stMetric"] {
-    border-radius: 12px !important;
-    border-top: 3px solid #2563eb !important;
-    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08), 0 0 0 1px rgba(37, 99, 235, 0.06) !important;
-    padding: 0.8rem 1rem !important;
+    border-radius: 20px !important;
+    border-top: 3px solid #1A6AFF !important;
+    box-shadow: 0 4px 16px rgba(8, 8, 8, 0.06) !important;
+    padding: 0.85rem 1.05rem !important;
     transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease !important;
 }
 div[data-testid="stMetric"]:hover {
     transform: translateY(-3px);
-    box-shadow: 0 10px 26px rgba(37, 99, 235, 0.22), 0 0 16px rgba(59, 130, 246, 0.18) !important;
+    box-shadow: 0 12px 26px rgba(26, 106, 255, 0.14) !important;
 }
 div[data-testid="stColumn"]:nth-child(4n+2) div[data-testid="stMetric"] {
-    border-top-color: #10b981 !important;
-}
-div[data-testid="stColumn"]:nth-child(4n+2) div[data-testid="stMetric"]:hover {
-    box-shadow: 0 10px 26px rgba(16, 185, 129, 0.22), 0 0 16px rgba(52, 211, 153, 0.2) !important;
+    border-top-color: #EA6020 !important;
 }
 div[data-testid="stColumn"]:nth-child(4n+3) div[data-testid="stMetric"] {
-    border-top-color: #8b5cf6 !important;
-}
-div[data-testid="stColumn"]:nth-child(4n+3) div[data-testid="stMetric"]:hover {
-    box-shadow: 0 10px 26px rgba(139, 92, 246, 0.24), 0 0 16px rgba(167, 139, 250, 0.22) !important;
+    border-top-color: #080808 !important;
 }
 div[data-testid="stColumn"]:nth-child(4n+4) div[data-testid="stMetric"] {
-    border-top-color: #f59e0b !important;
-}
-div[data-testid="stColumn"]:nth-child(4n+4) div[data-testid="stMetric"]:hover {
-    box-shadow: 0 10px 26px rgba(245, 158, 11, 0.24), 0 0 16px rgba(251, 191, 36, 0.22) !important;
+    border-top-color: #059669 !important;
 }
 div[data-testid="stMetricValue"] {
     font-variant-numeric: tabular-nums !important;
-    font-weight: 800 !important;
+    font-weight: 700 !important;
 }
 
-/* ── Illuminated Tabs, Expanders & Interactive Controls ───────────────────── */
+/* ── OmniAgent Architectural Pill Tabs & Containers ────────────────────────── */
 .stTabs [data-baseweb="tab-list"] {
-    gap: 0.4rem !important;
-    border-bottom: 2px solid rgba(96, 165, 250, 0.28) !important;
-    padding-bottom: 0 !important;
+    gap: 0.45rem !important;
+    border-bottom: 1px solid rgba(194, 194, 194, 0.45) !important;
+    padding-bottom: 0.42rem !important;
 }
 .stTabs [data-baseweb="tab"] {
-    background: rgba(37, 99, 235, 0.06) !important;
-    border-radius: 10px 10px 0 0 !important;
-    padding: 0.5rem 1rem !important;
+    background: rgba(8, 8, 8, 0.04) !important;
+    border-radius: 999px !important;
+    padding: 0.46rem 1.02rem !important;
     font-weight: 600 !important;
-    font-size: 0.85rem !important;
-    border: 1px solid rgba(148, 163, 184, 0.24) !important;
-    border-bottom: none !important;
+    font-size: 0.84rem !important;
+    border: 1px solid rgba(194, 194, 194, 0.50) !important;
     transition: all 0.18s ease !important;
 }
 .stTabs [data-baseweb="tab"]:hover {
-    background: rgba(37, 99, 235, 0.14) !important;
-    color: #3b82f6 !important;
-    box-shadow: 0 -2px 12px rgba(59, 130, 246, 0.16) !important;
+    background: rgba(26, 106, 255, 0.10) !important;
+    color: #1A6AFF !important;
+    border-color: rgba(26, 106, 255, 0.55) !important;
 }
 .stTabs [data-baseweb="tab"][aria-selected="true"] {
-    background: linear-gradient(180deg, rgba(37, 99, 235, 0.22) 0%, rgba(37, 99, 235, 0.05) 100%) !important;
-    color: #2563eb !important;
-    border-top: 3px solid #38bdf8 !important;
-    border-color: rgba(56, 189, 248, 0.45) !important;
-    box-shadow: 0 -4px 16px rgba(56, 189, 248, 0.22) !important;
+    background: #080808 !important;
+    color: #ffffff !important;
+    border-color: #1A6AFF !important;
+    box-shadow: 0 4px 14px rgba(8, 8, 8, 0.18) !important;
 }
 .stTabs [data-baseweb="tab-highlight"] {
     display: none !important;
 }
 
-/* ── Illuminated Primary Buttons, Containers & DataFrames ─────────────────── */
-section[data-testid="stMain"] .stButton > button[kind="primary"] {
-    background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 55%, #0284c7 100%) !important;
-    border: 1px solid rgba(125, 211, 252, 0.45) !important;
+/* ── Electric Cobalt Full-Pill Primary Buttons & Bento Panels ──────────────── */
+[data-testid="stMain"] .stButton button,
+[data-testid="stMain"] [data-testid="stDownloadButton"] button,
+[data-testid="stMain"] [data-testid="stLinkButton"] a,
+[data-testid="stMain"] [data-testid="stFileUploaderDropzone"] button {
+    border-radius: 999px !important;
+}
+[data-testid="stMain"] .stButton button[kind="primary"],
+[data-testid="stMain"] button[data-testid="stBaseButton-primary"],
+[data-testid="stMain"] button[data-testid="stBaseButton-primaryFormSubmit"] {
+    background: linear-gradient(135deg, #1A6AFF 0%, #1155CC 100%) !important;
+    border: 1px solid #1A6AFF !important;
+    color: #ffffff !important;
     font-weight: 700 !important;
-    box-shadow: 0 4px 16px rgba(29, 78, 216, 0.34), 0 0 12px rgba(56, 189, 248, 0.22) !important;
+    box-shadow: 0 6px 20px rgba(26, 106, 255, 0.30) !important;
     transition: all 0.18s ease !important;
 }
-section[data-testid="stMain"] .stButton > button[kind="primary"]:hover {
-    filter: brightness(1.09);
-    transform: translateY(-2px);
-    box-shadow: 0 8px 24px rgba(37, 99, 235, 0.45), 0 0 22px rgba(56, 189, 248, 0.38) !important;
+[data-testid="stMain"] .stButton button[kind="primary"] *,
+[data-testid="stMain"] button[data-testid="stBaseButton-primary"] *,
+[data-testid="stMain"] button[data-testid="stBaseButton-primaryFormSubmit"] * {
+    color: #ffffff !important;
 }
-section[data-testid="stMain"] [data-testid="stExpander"] {
-    border-radius: 12px !important;
+[data-testid="stMain"] .stButton button[kind="primary"]:hover,
+[data-testid="stMain"] button[data-testid="stBaseButton-primary"]:hover {
+    filter: brightness(1.08);
+    transform: translateY(-2px);
+    box-shadow: 0 10px 26px rgba(26, 106, 255, 0.42) !important;
+}
+[data-testid="stMain"] [data-testid="stExpander"] {
+    border-radius: 18px !important;
     transition: box-shadow 0.2s ease, border-color 0.2s ease !important;
 }
-section[data-testid="stMain"] [data-testid="stExpander"]:hover {
-    box-shadow: 0 6px 20px rgba(37, 99, 235, 0.10) !important;
+[data-testid="stMain"] [data-testid="stExpander"]:hover {
+    box-shadow: 0 6px 20px rgba(8, 8, 8, 0.08) !important;
 }
 .stDataFrame {
-    border-radius: 12px !important;
+    border-radius: 18px !important;
     overflow: hidden !important;
-    box-shadow: 0 4px 18px rgba(15, 23, 42, 0.08) !important;
+    box-shadow: 0 6px 22px rgba(8, 8, 8, 0.06) !important;
 }
 </style>
 """
 
 
-def inject_global_theme() -> None:
-    """Inject the dual-mode UI theme stylesheet into the active Streamlit page."""
+LIGHT_MODE_CSS = """
+<style>
+:root, [data-testid="stAppViewContainer"], .stApp {
+    color-scheme: light !important;
+    --background-color: #FFFFFF;
+    --secondary-background-color: #F5F6F8;
+    --text-color: #0F172A;
+    --guru-bg: #FFFFFF;
+    --guru-surface: #FFFFFF;
+    --guru-surface-alt: #F8FAFC;
+    --guru-fg: #0F172A;
+    --guru-fg-secondary: #334155;
+    --guru-fg-muted: #475569;
+    --guru-border: rgba(15, 23, 42, 0.16);
+    --guru-pos: #047857;
+    --guru-pos-bg: rgba(5, 150, 105, 0.12);
+    --guru-neg: #B91C1C;
+    --guru-neg-bg: rgba(220, 38, 38, 0.11);
+    --guru-warn: #B45309;
+    --guru-info: #1D4ED8;
+    --guru-purple: #6D28D9;
+    --guru-orange: #C2410C;
+    --guru-card-red-bg: #FEE2E2;
+    --guru-card-red-fg: #991B1B;
+    --guru-card-green-bg: #DCFCE7;
+    --guru-card-green-fg: #166534;
+}
+[data-testid="stAppViewContainer"], .stApp {
+    background-color: #FFFFFF !important;
+    color: #0F172A !important;
+    background-image: radial-gradient(rgba(15, 23, 42, 0.055) 1px, transparent 1px) !important;
+    background-size: 22px 22px !important;
+}
+header[data-testid="stHeader"] {
+    background: rgba(255, 255, 255, 0.92) !important;
+    color: #0F172A !important;
+}
+[data-testid="stSidebar"], [data-testid="stSidebar"] > div:first-child {
+    background-color: #F8FAFC !important;
+    color: #0F172A !important;
+    border-right: 1px solid #CBD5E1 !important;
+}
+[data-testid="stSidebar"] h1,
+[data-testid="stSidebar"] h2,
+[data-testid="stSidebar"] h3,
+[data-testid="stSidebar"] p,
+[data-testid="stSidebar"] label,
+[data-testid="stSidebar"] summary,
+[data-testid="stSidebar"] span {
+    color: #0F172A !important;
+}
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"],
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"] * {
+    color: #475569 !important;
+}
+[data-testid="stSidebar"] .guru-sidebar-brand,
+[data-testid="stSidebar"] .guru-sidebar-brand p,
+[data-testid="stSidebar"] .guru-sidebar-brand span,
+[data-testid="stSidebar"] .guru-sidebar-brand .brand-title {
+    color: #FFFFFF !important;
+}
+[data-testid="stSidebar"] .guru-sidebar-brand .brand-sub {
+    color: rgba(241, 245, 249, 0.88) !important;
+}
+[data-testid="stSidebar"] .guru-status-pill.pg {
+    color: #047857 !important;
+}
+[data-testid="stSidebar"] .guru-status-pill.sqlite {
+    color: #C2410C !important;
+}
+[data-testid="stSidebar"] .stButton button:not([kind="primary"]):not([data-testid="stBaseButton-primary"]):not([data-testid="stBaseButton-primaryFormSubmit"]) {
+    background-color: #FFFFFF !important;
+    color: #0F172A !important;
+    border: 1px solid #CBD5E1 !important;
+}
+[data-testid="stSidebar"] .stButton button:not([kind="primary"]):not([data-testid="stBaseButton-primary"]):not([data-testid="stBaseButton-primaryFormSubmit"]) * {
+    color: #0F172A !important;
+}
+[data-testid="stMain"] h1,
+[data-testid="stMain"] h2,
+[data-testid="stMain"] h3,
+[data-testid="stMain"] h4,
+[data-testid="stMain"] p,
+[data-testid="stMain"] label,
+[data-testid="stMain"] summary {
+    color: #0F172A !important;
+}
+[data-testid="stMain"] [data-testid="stCaptionContainer"],
+[data-testid="stMain"] [data-testid="stCaptionContainer"] * {
+    color: #475569 !important;
+}
+[data-testid="stMain"] .guru-sec-title {
+    color: #0F172A !important;
+}
+[data-testid="stMain"] .guru-sec-sub {
+    color: #475569 !important;
+}
+[data-testid="stMain"] .omni-topbar,
+[data-testid="stMain"] .omni-topbar .omni-brand-word,
+[data-testid="stMain"] .guru-hero-banner,
+[data-testid="stMain"] .guru-hero-banner .hero-title,
+[data-testid="stMain"] .guru-hero-banner .guru-hero-pill,
+[data-testid="stMain"] .cool-concept-card,
+[data-testid="stMain"] .cool-concept-card .cc-title,
+[data-testid="stMain"] .cool-pick-card,
+[data-testid="stMain"] .cool-pick-card .pk-sym {
+    color: #FFFFFF !important;
+}
+[data-testid="stMain"] .guru-hero-banner .hero-sub,
+[data-testid="stMain"] .cool-concept-card .cc-desc,
+[data-testid="stMain"] .cool-pick-card .pk-meta,
+[data-testid="stMain"] .omni-top-pill {
+    color: rgba(241, 245, 249, 0.92) !important;
+}
+[data-testid="stMain"] .guru-hero-banner .hero-crumb,
+[data-testid="stMain"] .cool-concept-card .cc-label,
+[data-testid="stMain"] .omni-top-pill.spark {
+    color: #FFC55D !important;
+}
+[data-testid="stMain"] .omni-brand-tag {
+    color: #93C5FD !important;
+}
+[data-testid="stMain"] .cool-pick-card .pk-diff {
+    color: #34D399 !important;
+}
+[data-testid="stSidebar"] [data-testid="stExpander"],
+[data-testid="stSidebar"] [data-testid="stExpander"] details,
+[data-testid="stMain"] [data-testid="stExpander"],
+[data-testid="stMain"] [data-testid="stExpander"] details {
+    background-color: #FFFFFF !important;
+    border-color: #D4D6DC !important;
+    color: #0F172A !important;
+}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary,
+[data-testid="stMain"] [data-testid="stExpander"] summary {
+    background-color: #F8FAFC !important;
+    color: #0F172A !important;
+}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary:hover,
+[data-testid="stSidebar"] [data-testid="stExpander"] summary:focus-visible,
+[data-testid="stMain"] [data-testid="stExpander"] summary:hover,
+[data-testid="stMain"] [data-testid="stExpander"] summary:focus-visible {
+    background-color: #EFF6FF !important;
+    color: #0F172A !important;
+}
+[data-testid="stSidebar"] [data-testid="stExpanderDetails"],
+[data-testid="stMain"] [data-testid="stExpanderDetails"] {
+    background-color: #FFFFFF !important;
+    border-top-color: #E2E8F0 !important;
+}
+[data-testid="stMain"] [data-testid="stVerticalBlockBorderWrapper"],
+div[data-testid="stMetric"] {
+    background-color: #FFFFFF !important;
+    border-color: #D4D6DC !important;
+    color: #0F172A !important;
+}
+div[data-testid="stMetricLabel"],
+div[data-testid="stMetricLabel"] * {
+    color: #475569 !important;
+}
+div[data-testid="stMetricValue"],
+div[data-testid="stMetricValue"] * {
+    color: #0F172A !important;
+}
+.stTabs [data-baseweb="tab"] {
+    background: #F1F5F9 !important;
+    color: #1E293B !important;
+    border-color: #CBD5E1 !important;
+}
+.stTabs [data-baseweb="tab"] * {
+    color: inherit !important;
+}
+.stTabs [data-baseweb="tab"][aria-selected="true"] {
+    background: #080808 !important;
+    color: #FFFFFF !important;
+    border-color: #1A6AFF !important;
+}
+[data-testid="stMain"] .stButton button:not([kind="primary"]):not([data-testid="stBaseButton-primary"]):not([data-testid="stBaseButton-primaryFormSubmit"]),
+[data-testid="stMain"] [data-testid="stDownloadButton"] button,
+[data-testid="stMain"] [data-testid="stLinkButton"] a,
+[data-testid="stMain"] [data-testid="stButtonGroup"] button:not([aria-pressed="true"]),
+[data-testid="stMain"] [data-testid="stFileUploaderDropzone"] button {
+    background-color: #F8FAFC !important;
+    color: #0F172A !important;
+    border: 1px solid #CBD5E1 !important;
+}
+[data-testid="stMain"] .stButton button:not([kind="primary"]):not([data-testid="stBaseButton-primary"]):not([data-testid="stBaseButton-primaryFormSubmit"]) *,
+[data-testid="stMain"] [data-testid="stDownloadButton"] button *,
+[data-testid="stMain"] [data-testid="stLinkButton"] a *,
+[data-testid="stMain"] [data-testid="stButtonGroup"] button:not([aria-pressed="true"]) *,
+[data-testid="stMain"] [data-testid="stFileUploaderDropzone"] button * {
+    color: #0F172A !important;
+}
+[data-testid="stMain"] .stButton button:disabled,
+[data-testid="stMain"] [data-testid="stDownloadButton"] button:disabled {
+    background-color: #F1F5F9 !important;
+    color: #64748B !important;
+    border-color: #E2E8F0 !important;
+    opacity: 0.85 !important;
+}
+[data-testid="stMain"] .stButton button:disabled *,
+[data-testid="stMain"] [data-testid="stDownloadButton"] button:disabled * {
+    color: #64748B !important;
+}
+[data-testid="stMain"] [data-testid="stFileUploaderDropzone"] {
+    background-color: #F8FAFC !important;
+    color: #0F172A !important;
+    border-color: #CBD5E1 !important;
+}
+[data-testid="stMain"] [data-testid="stFileUploaderDropzone"] small,
+[data-testid="stMain"] [data-testid="stFileUploaderDropzoneInstructions"] span {
+    color: #475569 !important;
+}
+[data-testid="stMain"] input,
+[data-testid="stMain"] textarea,
+[data-testid="stMain"] [data-baseweb="input"],
+[data-testid="stMain"] [data-baseweb="base-input"],
+[data-testid="stMain"] [data-baseweb="textarea"],
+[data-testid="stMain"] [data-baseweb="select"] > div {
+    background-color: #FFFFFF !important;
+    color: #0F172A !important;
+    border-color: #CBD5E1 !important;
+    -webkit-text-fill-color: #0F172A !important;
+}
+</style>
+"""
+
+DARK_MODE_CSS = """
+<style>
+:root, [data-testid="stAppViewContainer"], .stApp {
+    color-scheme: dark !important;
+    --background-color: #080808;
+    --secondary-background-color: #12141C;
+    --text-color: #F8FAFC;
+    --guru-bg: #080808;
+    --guru-surface: #12141C;
+    --guru-surface-alt: #171C28;
+    --guru-fg: #F8FAFC;
+    --guru-fg-secondary: #E2E8F0;
+    --guru-fg-muted: #CBD5E1;
+    --guru-border: rgba(148, 163, 184, 0.28);
+    --guru-pos: #34D399;
+    --guru-pos-bg: rgba(16, 185, 129, 0.16);
+    --guru-neg: #F87171;
+    --guru-neg-bg: rgba(239, 68, 68, 0.16);
+    --guru-warn: #FBBF24;
+    --guru-info: #60A5FA;
+    --guru-purple: #C4B5FD;
+    --guru-orange: #FB923C;
+    --guru-card-red-bg: rgba(239, 68, 68, 0.22);
+    --guru-card-red-fg: #FCA5A5;
+    --guru-card-green-bg: rgba(16, 185, 129, 0.22);
+    --guru-card-green-fg: #6EE7B7;
+}
+[data-testid="stAppViewContainer"], .stApp {
+    background-color: #080808 !important;
+    color: #F8FAFC !important;
+    background-image: radial-gradient(rgba(255, 255, 255, 0.065) 1px, transparent 1px) !important;
+    background-size: 22px 22px !important;
+}
+header[data-testid="stHeader"] {
+    background: rgba(8, 8, 8, 0.90) !important;
+    color: #F8FAFC !important;
+}
+header[data-testid="stHeader"] * {
+    color: #F8FAFC !important;
+}
+[data-testid="stSidebar"],
+[data-testid="stSidebar"] > div:first-child {
+    background-color: #0D0E14 !important;
+    color: #F8FAFC !important;
+    border-right: 1px solid #262A36 !important;
+}
+[data-testid="stSidebar"] h1,
+[data-testid="stSidebar"] h2,
+[data-testid="stSidebar"] h3,
+[data-testid="stSidebar"] p,
+[data-testid="stSidebar"] span,
+[data-testid="stSidebar"] label,
+[data-testid="stSidebar"] summary {
+    color: #F1F5F9 !important;
+}
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"],
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"] * {
+    color: #CBD5E1 !important;
+}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary svg {
+    fill: #E2E8F0 !important;
+    color: #E2E8F0 !important;
+}
+[data-testid="stSidebar"] .guru-sidebar-brand,
+[data-testid="stSidebar"] .guru-sidebar-brand p,
+[data-testid="stSidebar"] .guru-sidebar-brand span,
+[data-testid="stSidebar"] .guru-sidebar-brand .brand-title {
+    color: #FFFFFF !important;
+}
+[data-testid="stSidebar"] .guru-sidebar-brand .brand-sub {
+    color: rgba(241, 245, 249, 0.88) !important;
+}
+[data-testid="stSidebar"] .guru-status-pill.pg {
+    color: #34D399 !important;
+}
+[data-testid="stSidebar"] .guru-status-pill.sqlite {
+    color: #FB923C !important;
+}
+[data-testid="stSidebar"] .stButton button:not([kind="primary"]):not([data-testid="stBaseButton-primary"]):not([data-testid="stBaseButton-primaryFormSubmit"]) {
+    background-color: #161B26 !important;
+    color: #F8FAFC !important;
+    border: 1px solid rgba(148, 163, 184, 0.28) !important;
+}
+[data-testid="stSidebar"] .stButton button:not([kind="primary"]):not([data-testid="stBaseButton-primary"]):not([data-testid="stBaseButton-primaryFormSubmit"]) * {
+    color: #F8FAFC !important;
+}
+[data-testid="stMain"] [data-testid="stMarkdownContainer"] {
+    color: #F8FAFC;
+}
+[data-testid="stMain"] h1,
+[data-testid="stMain"] h2,
+[data-testid="stMain"] h3,
+[data-testid="stMain"] h4,
+[data-testid="stMain"] p,
+[data-testid="stMain"] label,
+[data-testid="stMain"] summary {
+    color: #F8FAFC !important;
+}
+[data-testid="stMain"] li,
+[data-testid="stMain"] td,
+[data-testid="stMain"] th {
+    color: #F1F5F9;
+}
+[data-testid="stMain"] strong:not([style*="color"]),
+[data-testid="stMain"] b:not([style*="color"]) {
+    color: #FFFFFF !important;
+}
+[data-testid="stMain"] [data-testid="stRadio"] p,
+[data-testid="stMain"] [data-testid="stCheckbox"] p,
+[data-testid="stMain"] [data-testid="stToggle"] p {
+    color: #F8FAFC !important;
+}
+[data-baseweb="tag"] {
+    background-color: #1E3A8A !important;
+    color: #FFFFFF !important;
+    border: 1px solid rgba(96, 165, 250, 0.55) !important;
+}
+[data-baseweb="tag"] * {
+    color: #FFFFFF !important;
+}
+[data-testid="stMain"] [data-testid="stMarkdownContainer"] a {
+    color: #60A5FA !important;
+}
+[data-testid="stMain"] [data-testid="stMarkdownContainer"] code {
+    background-color: #1E2536 !important;
+    color: #93C5FD !important;
+    border: 1px solid rgba(148, 163, 184, 0.24) !important;
+}
+[data-testid="stMain"] [data-testid="stCaptionContainer"],
+[data-testid="stMain"] [data-testid="stCaptionContainer"] *,
+[data-testid="stMain"] .guru-sec-sub {
+    color: #CBD5E1 !important;
+}
+[data-testid="stMain"] .guru-sec-title {
+    color: #FFFFFF !important;
+}
+[data-testid="stSidebar"] [data-testid="stExpander"],
+[data-testid="stSidebar"] [data-testid="stExpander"] details,
+[data-testid="stMain"] [data-testid="stExpander"],
+[data-testid="stMain"] [data-testid="stExpander"] details {
+    background-color: #12141C !important;
+    border-color: rgba(148, 163, 184, 0.24) !important;
+    color: #F8FAFC !important;
+}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary,
+[data-testid="stMain"] [data-testid="stExpander"] summary {
+    background-color: #171D2B !important;
+    color: #F8FAFC !important;
+}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary:hover,
+[data-testid="stSidebar"] [data-testid="stExpander"] summary:focus-visible,
+[data-testid="stMain"] [data-testid="stExpander"] summary:hover,
+[data-testid="stMain"] [data-testid="stExpander"] summary:focus-visible {
+    background-color: #1F293D !important;
+    color: #FFFFFF !important;
+}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary *,
+[data-testid="stMain"] [data-testid="stExpander"] summary * {
+    color: #F8FAFC !important;
+}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary svg,
+[data-testid="stMain"] [data-testid="stExpander"] summary svg {
+    fill: #E2E8F0 !important;
+    color: #E2E8F0 !important;
+}
+[data-testid="stSidebar"] [data-testid="stExpanderDetails"],
+[data-testid="stMain"] [data-testid="stExpanderDetails"] {
+    background-color: #12141C !important;
+    border-top-color: rgba(148, 163, 184, 0.20) !important;
+}
+[data-testid="stMain"] [data-testid="stVerticalBlockBorderWrapper"],
+div[data-testid="stMetric"] {
+    background-color: #12141C !important;
+    border-color: rgba(148, 163, 184, 0.24) !important;
+    color: #F8FAFC !important;
+}
+[data-baseweb="tooltip"],
+[data-testid="stTooltipContent"] {
+    background-color: #1E2536 !important;
+    color: #F8FAFC !important;
+    border: 1px solid rgba(148, 163, 184, 0.30) !important;
+}
+div[data-testid="stMetricLabel"],
+div[data-testid="stMetricLabel"] * {
+    color: #CBD5E1 !important;
+}
+div[data-testid="stMetricValue"],
+div[data-testid="stMetricValue"] * {
+    color: #FFFFFF !important;
+}
+div[data-testid="stColumn"]:nth-child(4n+3) div[data-testid="stMetric"] {
+    border-top-color: #FFC55D !important;
+}
+[data-testid="stMain"] input,
+[data-testid="stMain"] textarea,
+[data-testid="stMain"] [data-baseweb="input"],
+[data-testid="stMain"] [data-baseweb="base-input"],
+[data-testid="stMain"] [data-baseweb="textarea"],
+[data-testid="stMain"] [data-baseweb="select"] > div,
+[data-testid="stMain"] [data-testid="stNumberInputContainer"],
+[data-testid="stMain"] [data-testid="stDateInputField"] {
+    background-color: #161B26 !important;
+    color: #F8FAFC !important;
+    border-color: rgba(148, 163, 184, 0.30) !important;
+    -webkit-text-fill-color: #F8FAFC !important;
+}
+[data-testid="stMain"] input::placeholder,
+[data-testid="stMain"] textarea::placeholder {
+    color: #94A3B8 !important;
+    -webkit-text-fill-color: #94A3B8 !important;
+    opacity: 1 !important;
+}
+[data-testid="stMain"] [data-baseweb="select"] span,
+[data-testid="stMain"] [data-baseweb="select"] svg,
+[data-testid="stMain"] [data-testid="stNumberInputStepUp"],
+[data-testid="stMain"] [data-testid="stNumberInputStepDown"] {
+    background-color: transparent !important;
+    color: #F8FAFC !important;
+    fill: #E2E8F0 !important;
+}
+[data-testid="stMain"] [data-testid="stNumberInputStepUp"],
+[data-testid="stMain"] [data-testid="stNumberInputStepDown"] {
+    background-color: #1E2536 !important;
+    border-color: rgba(148, 163, 184, 0.25) !important;
+}
+[data-baseweb="popover"],
+[data-baseweb="menu"],
+[role="listbox"],
+[data-baseweb="calendar"] {
+    background-color: #141925 !important;
+    color: #F8FAFC !important;
+    border: 1px solid rgba(148, 163, 184, 0.30) !important;
+}
+[data-baseweb="popover"] *,
+[data-baseweb="menu"] *,
+[role="listbox"] *,
+[data-baseweb="calendar"] * {
+    color: #F8FAFC !important;
+}
+[role="option"]:hover,
+[role="option"][aria-selected="true"] {
+    background-color: rgba(26, 106, 255, 0.28) !important;
+    color: #FFFFFF !important;
+}
+.stTabs [data-baseweb="tab-list"] {
+    border-bottom-color: rgba(148, 163, 184, 0.24) !important;
+}
+.stTabs [data-baseweb="tab"] {
+    background: rgba(255, 255, 255, 0.08) !important;
+    color: #E2E8F0 !important;
+    border-color: rgba(148, 163, 184, 0.26) !important;
+}
+.stTabs [data-baseweb="tab"] * {
+    color: inherit !important;
+}
+.stTabs [data-baseweb="tab"]:hover {
+    background: rgba(26, 106, 255, 0.20) !important;
+    color: #FFFFFF !important;
+    border-color: rgba(96, 165, 250, 0.65) !important;
+}
+.stTabs [data-baseweb="tab"][aria-selected="true"] {
+    background: #1A6AFF !important;
+    color: #FFFFFF !important;
+    border-color: #60A5FA !important;
+    box-shadow: 0 4px 16px rgba(26, 106, 255, 0.38) !important;
+}
+[data-testid="stMain"] .stButton button:not([kind="primary"]):not([data-testid="stBaseButton-primary"]):not([data-testid="stBaseButton-primaryFormSubmit"]),
+[data-testid="stMain"] [data-testid="stDownloadButton"] button,
+[data-testid="stMain"] [data-testid="stLinkButton"] a,
+[data-testid="stMain"] [data-testid="stButtonGroup"] button:not([aria-pressed="true"]),
+[data-testid="stMain"] [data-testid="stFileUploaderDropzone"] button {
+    background-color: #181E2B !important;
+    color: #F8FAFC !important;
+    border: 1px solid rgba(148, 163, 184, 0.36) !important;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25) !important;
+}
+[data-testid="stMain"] .stButton button:not([kind="primary"]):not([data-testid="stBaseButton-primary"]) *,
+[data-testid="stMain"] [data-testid="stDownloadButton"] button *,
+[data-testid="stMain"] [data-testid="stLinkButton"] a *,
+[data-testid="stMain"] [data-testid="stButtonGroup"] button:not([aria-pressed="true"]) *,
+[data-testid="stMain"] [data-testid="stFileUploaderDropzone"] button * {
+    color: #F8FAFC !important;
+}
+[data-testid="stMain"] .stButton button:not([kind="primary"]):not([data-testid="stBaseButton-primary"]):hover,
+[data-testid="stMain"] [data-testid="stDownloadButton"] button:hover,
+[data-testid="stMain"] [data-testid="stLinkButton"] a:hover,
+[data-testid="stMain"] [data-testid="stFileUploaderDropzone"] button:hover {
+    border-color: #60A5FA !important;
+    background-color: rgba(26, 106, 255, 0.24) !important;
+    color: #FFFFFF !important;
+}
+[data-testid="stMain"] .stButton button:disabled,
+[data-testid="stMain"] [data-testid="stDownloadButton"] button:disabled {
+    background-color: #111520 !important;
+    color: #94A3B8 !important;
+    border-color: rgba(148, 163, 184, 0.20) !important;
+    opacity: 0.85 !important;
+}
+[data-testid="stMain"] .stButton button:disabled *,
+[data-testid="stMain"] [data-testid="stDownloadButton"] button:disabled * {
+    color: #94A3B8 !important;
+}
+[data-testid="stMain"] [data-testid="stButtonGroup"] button[aria-pressed="true"] {
+    background: linear-gradient(135deg, #1A6AFF 0%, #1155CC 100%) !important;
+    border-color: #60A5FA !important;
+    color: #FFFFFF !important;
+}
+[data-testid="stMain"] [data-testid="stButtonGroup"] button[aria-pressed="true"] * {
+    color: #FFFFFF !important;
+}
+[data-testid="stMain"] [data-testid="stFileUploaderDropzone"] {
+    background-color: #131824 !important;
+    color: #F8FAFC !important;
+    border-color: rgba(96, 165, 250, 0.48) !important;
+}
+[data-testid="stMain"] [data-testid="stFileUploaderDropzone"] span,
+[data-testid="stMain"] [data-testid="stFileUploaderDropzone"] small,
+[data-testid="stMain"] [data-testid="stFileUploaderDropzoneInstructions"] *,
+[data-testid="stMain"] [data-testid="stFileUploader"] small {
+    color: #CBD5E1 !important;
+}
+[data-testid="stMain"] [data-testid="stFileUploader"] svg {
+    fill: #93C5FD !important;
+    color: #93C5FD !important;
+}
+[data-testid="stMain"] [data-testid="stFileUploader"] [data-testid="stFileUploaderFileName"] {
+    color: #F8FAFC !important;
+}
+[data-testid="stMain"] [data-testid="stAlert"] {
+    background-color: rgba(26, 106, 255, 0.16) !important;
+    border: 1px solid rgba(96, 165, 250, 0.42) !important;
+    color: #F8FAFC !important;
+}
+[data-testid="stMain"] [data-testid="stAlert"] * {
+    color: #F8FAFC !important;
+}
+.stDataFrame {
+    border: 1px solid rgba(96, 165, 250, 0.34) !important;
+}
+</style>
+"""
+
+
+def inject_global_theme(theme_mode: str = "light") -> None:
+    """Inject the dual-mode (Light/Dark) UI theme stylesheet into the active Streamlit page."""
     st.markdown(GLOBAL_UI_CSS, unsafe_allow_html=True)
+    st.markdown(DARK_MODE_CSS if theme_mode == "dark" else LIGHT_MODE_CSS, unsafe_allow_html=True)
     # Default miniature Nano Banana jewel icons beside every tab label across the app
     strat_uri = _load_static_data_uri("icon_strategy.jpg")
     hold_uri = _load_static_data_uri("icon_holdings.jpg")
@@ -447,16 +1144,16 @@ def inject_global_theme() -> None:
         h_bg = hold_uri or strat_uri
         tab_css = (
             "<style>"
-            'section[data-testid="stMain"] .stTabs [data-baseweb="tab"]{'
+            '[data-testid="stMain"] .stTabs [data-baseweb="tab"]{'
             "display:inline-flex !important;align-items:center !important;gap:0.42rem !important;"
             "}"
-            'section[data-testid="stMain"] .stTabs [data-baseweb="tab"]::before{'
+            '[data-testid="stMain"] .stTabs [data-baseweb="tab"]::before{'
             'content:"";display:inline-block;width:20px;height:20px;min-width:20px;'
             "border-radius:6px;background-size:cover;background-position:center;"
             "box-shadow:0 2px 6px rgba(15,23,42,0.35),0 0 8px rgba(56,189,248,0.28);"
             f"background-image:url('{s_bg}');"
             "}"
-            'section[data-testid="stMain"] .stTabs [data-baseweb="tab"]:nth-of-type(even)::before{'
+            '[data-testid="stMain"] .stTabs [data-baseweb="tab"]:nth-of-type(even)::before{'
             f"background-image:url('{h_bg}');"
             "}"
             "</style>"
@@ -487,10 +1184,10 @@ def inject_view_tab_icons(view_key: str) -> None:
     if view_key in ("bullish_candle", "heikin_ashi") and strat_uri and hold_uri:
         css = (
             "<style>"
-            'section[data-testid="stMain"] .stTabs [data-baseweb="tab"]::before{'
+            '[data-testid="stMain"] .stTabs [data-baseweb="tab"]::before{'
             f"background-image:url('{hold_uri}') !important;"
             "}"
-            'section[data-testid="stMain"] .stTabs [data-baseweb="tab"]:first-of-type::before{'
+            '[data-testid="stMain"] .stTabs [data-baseweb="tab"]:first-of-type::before{'
             f"background-image:url('{strat_uri}') !important;"
             "}"
             "</style>"
@@ -501,15 +1198,41 @@ def inject_view_tab_icons(view_key: str) -> None:
     if odd_uri:
         css = (
             "<style>"
-            'section[data-testid="stMain"] .stTabs [data-baseweb="tab"]:nth-of-type(odd)::before{'
+            '[data-testid="stMain"] .stTabs [data-baseweb="tab"]:nth-of-type(odd)::before{'
             f"background-image:url('{odd_uri}') !important;"
             "}"
-            'section[data-testid="stMain"] .stTabs [data-baseweb="tab"]:nth-of-type(even)::before{'
+            '[data-testid="stMain"] .stTabs [data-baseweb="tab"]:nth-of-type(even)::before{'
             f"background-image:url('{even_uri}') !important;"
             "}"
             "</style>"
         )
         st.markdown(css, unsafe_allow_html=True)
+
+
+def render_omni_topbar(active_label: str, db_backend: str) -> None:
+    """Render OmniAgent-inspired dark-obsidian pill top bar with channel & status tags."""
+    emb = _load_static_data_uri("brand_emblem.jpg")
+    logo = (
+        f'<img src="{emb}" alt="" style="width:24px;height:24px;border-radius:50%;'
+        'object-fit:cover;border:1px solid rgba(255,197,93,0.7);" />'
+        if emb
+        else '<span class="guru-beacon-dot" style="margin-right:2px;"></span>'
+    )
+    html = (
+        '<div class="omni-topbar">'
+        '<div class="omni-topbar-left">'
+        f'{logo}<span class="omni-brand-word">OmniGURU Equity Agents</span>'
+        '<span class="omni-brand-tag">AI-First NSE</span>'
+        "</div>"
+        '<div class="omni-topbar-pills">'
+        f'<span class="omni-top-pill">{active_label}</span>'
+        '<span class="omni-top-pill">NSE MCP · Quote API</span>'
+        '<span class="omni-top-pill">Screener.in</span>'
+        f'<span class="omni-top-pill spark">● {db_backend}</span>'
+        "</div>"
+        "</div>"
+    )
+    st.markdown(html, unsafe_allow_html=True)
 
 
 def render_section_emblem_header(
@@ -526,14 +1249,14 @@ def render_section_emblem_header(
         else ""
     )
     sub_html = (
-        f'<div style="font-size:0.78rem;color:#64748b;margin-top:1px;">{subtitle}</div>'
+        f'<div class="guru-sec-sub" style="font-size:0.78rem;color:var(--guru-fg-muted, #475569);margin-top:1px;">{subtitle}</div>'
         if subtitle
         else ""
     )
     html = (
         '<div style="display:flex;align-items:center;gap:0.6rem;margin:0.15rem 0 0.55rem 0;">'
         f"{img}"
-        f'<div><div style="font-size:1.06rem;font-weight:800;line-height:1.2;">{title}</div>{sub_html}</div>'
+        f'<div><div class="guru-sec-title" style="font-size:1.06rem;font-weight:800;line-height:1.2;">{title}</div>{sub_html}</div>'
         "</div>"
     )
     st.markdown(html, unsafe_allow_html=True)
@@ -607,13 +1330,13 @@ def render_hero_banner(
     bg_override = ""
     if art_uri:
         overlays = {
-            "theme-tech": "linear-gradient(100deg, rgba(11,22,48,0.95) 0%, rgba(23,37,84,0.78) 50%, rgba(15,23,42,0.28) 100%)",
-            "theme-guru": "linear-gradient(100deg, rgba(18,16,52,0.95) 0%, rgba(55,48,163,0.76) 50%, rgba(15,23,42,0.24) 100%)",
-            "theme-fundamental": "linear-gradient(100deg, rgba(6,43,38,0.95) 0%, rgba(6,95,70,0.76) 50%, rgba(6,78,59,0.26) 100%)",
-            "theme-etf": "linear-gradient(100deg, rgba(4,47,46,0.95) 0%, rgba(15,118,110,0.74) 50%, rgba(6,78,59,0.24) 100%)",
-            "theme-portfolio": "linear-gradient(100deg, rgba(15,23,42,0.95) 0%, rgba(20,83,45,0.78) 50%, rgba(20,83,45,0.24) 100%)",
-            "theme-login": "linear-gradient(100deg, rgba(5,8,20,0.95) 0%, rgba(15,23,42,0.75) 50%, rgba(30,58,138,0.25) 100%)",
-            "theme-cool": "linear-gradient(100deg, rgba(4,19,38,0.95) 0%, rgba(14,116,144,0.74) 52%, rgba(5,150,105,0.22) 100%)",
+            "theme-tech": "linear-gradient(100deg, rgba(8,8,8,0.96) 0%, rgba(15,23,42,0.85) 54%, rgba(26,106,255,0.28) 100%)",
+            "theme-guru": "linear-gradient(100deg, rgba(8,8,8,0.96) 0%, rgba(24,20,52,0.85) 54%, rgba(50,52,172,0.32) 100%)",
+            "theme-fundamental": "linear-gradient(100deg, rgba(8,8,8,0.96) 0%, rgba(14,28,22,0.86) 54%, rgba(57,100,29,0.30) 100%)",
+            "theme-etf": "linear-gradient(100deg, rgba(8,8,8,0.96) 0%, rgba(14,32,38,0.86) 54%, rgba(26,106,255,0.26) 100%)",
+            "theme-portfolio": "linear-gradient(100deg, rgba(8,8,8,0.96) 0%, rgba(24,22,16,0.86) 54%, rgba(234,96,32,0.26) 100%)",
+            "theme-login": "linear-gradient(100deg, rgba(8,8,8,0.96) 0%, rgba(15,23,42,0.84) 54%, rgba(26,106,255,0.26) 100%)",
+            "theme-cool": "linear-gradient(100deg, rgba(8,8,8,0.96) 0%, rgba(12,24,42,0.86) 54%, rgba(26,106,255,0.32) 100%)",
         }
         ov = overlays.get(theme, overlays["theme-tech"])
         bg_override = (
@@ -1350,3 +2073,156 @@ def render_cool_cool_highlights(rows: list[dict[str, object]], key_prefix: str =
                         key=f"{key_prefix}_car_pie",
                         alt="Distribution of stocks by Cumulative Average Rule CAR Rating",
                     )
+
+
+def _is_dark_mode() -> bool:
+    for k, v in st.session_state.items():
+        if str(k).startswith("ui_theme_mode::") and v == "dark":
+            return True
+    return st.session_state.get("ui_theme_mode") == "dark"
+
+
+def _apply_echarts_theme(spec: dict, is_dark: bool) -> dict:
+    """Apply crisp Light/Dark axis, legend, and zero-stroke typography to any ECharts spec."""
+    out = dict(spec)
+    if is_dark:
+        fg = "#F8FAFC"
+        muted = "#CBD5E1"
+        axis_line = "rgba(255, 255, 255, 0.24)"
+        split_line = "rgba(255, 255, 255, 0.08)"
+        tip_bg = "#0F172A"
+        tip_brd = "rgba(26, 106, 255, 0.55)"
+        mark_fg = "#FFC55D"
+        mark_ln = "rgba(255, 197, 93, 0.72)"
+    else:
+        fg = "#0F172A"
+        muted = "#334155"
+        axis_line = "rgba(15, 23, 42, 0.20)"
+        split_line = "rgba(15, 23, 42, 0.07)"
+        tip_bg = "#FFFFFF"
+        tip_brd = "#CBD5E1"
+        mark_fg = "#D97706"
+        mark_ln = "rgba(217, 119, 6, 0.65)"
+
+    out.setdefault("color", ["#1A6AFF", "#EA6020", "#10B981", "#FFC55D", "#A78BFA", "#38BDF8"])
+    out["backgroundColor"] = "transparent"
+    out["textStyle"] = {
+        "color": fg,
+        "fontFamily": "DM Sans, Inter, sans-serif",
+        "textBorderWidth": 0,
+        "textBorderColor": "transparent",
+        **dict(out.get("textStyle") or {}),
+    }
+
+    if isinstance(out.get("title"), dict):
+        t = dict(out["title"])
+        t["textStyle"] = {
+            "color": fg,
+            "textBorderWidth": 0,
+            "textBorderColor": "transparent",
+            **dict(t.get("textStyle") or {}),
+        }
+        out["title"] = t
+
+    if isinstance(out.get("legend"), dict):
+        leg = dict(out["legend"])
+        leg["textStyle"] = {
+            "color": fg,
+            "fontWeight": 600,
+            "textBorderWidth": 0,
+            "textBorderColor": "transparent",
+            **dict(leg.get("textStyle") or {}),
+        }
+        out["legend"] = leg
+
+    if isinstance(out.get("tooltip"), dict):
+        tip = dict(out["tooltip"])
+        tip.setdefault("backgroundColor", tip_bg)
+        tip.setdefault("borderColor", tip_brd)
+        tip["textStyle"] = {"color": fg, **dict(tip.get("textStyle") or {})}
+        out["tooltip"] = tip
+
+    def _style_axis(ax: dict) -> dict:
+        ax_c = dict(ax)
+        ax_c["axisLabel"] = {
+            "color": muted,
+            "fontWeight": 500,
+            "textBorderWidth": 0,
+            "textBorderColor": "transparent",
+            **dict(ax_c.get("axisLabel") or {}),
+        }
+        al = dict(ax_c.get("axisLine") or {})
+        al["lineStyle"] = {"color": axis_line, **dict(al.get("lineStyle") or {})}
+        ax_c["axisLine"] = al
+        sl = dict(ax_c.get("splitLine") or {})
+        sl["lineStyle"] = {"color": split_line, **dict(sl.get("lineStyle") or {})}
+        ax_c["splitLine"] = sl
+        ax_c["nameTextStyle"] = {
+            "color": muted,
+            "textBorderWidth": 0,
+            "textBorderColor": "transparent",
+            **dict(ax_c.get("nameTextStyle") or {}),
+        }
+        return ax_c
+
+    for ax_key in ("xAxis", "yAxis"):
+        val = out.get(ax_key)
+        if isinstance(val, dict):
+            out[ax_key] = _style_axis(val)
+        elif isinstance(val, list):
+            out[ax_key] = [_style_axis(x) if isinstance(x, dict) else x for x in val]
+
+    if isinstance(out.get("series"), list):
+        new_series = []
+        for ser in out["series"]:
+            if not isinstance(ser, dict):
+                new_series.append(ser)
+                continue
+            sc = dict(ser)
+            if isinstance(sc.get("label"), dict):
+                sc["label"] = {
+                    "color": fg,
+                    "textBorderWidth": 0,
+                    "textBorderColor": "transparent",
+                    **sc["label"],
+                }
+            if isinstance(sc.get("markLine"), dict):
+                ml = dict(sc["markLine"])
+                ml["label"] = {
+                    "color": mark_fg,
+                    "fontWeight": 700,
+                    "textBorderWidth": 0,
+                    "textBorderColor": "transparent",
+                    **dict(ml.get("label") or {}),
+                }
+                ml["lineStyle"] = {
+                    "color": mark_ln,
+                    "type": "dashed",
+                    **dict(ml.get("lineStyle") or {}),
+                }
+                sc["markLine"] = ml
+            new_series.append(sc)
+        out["series"] = new_series
+
+    return out
+
+
+_ORIG_ECHARTS_CHART = None
+
+
+def install_themed_echarts() -> None:
+    """Install idempotent wrapper on st.echarts_chart so charts look sharp in Dark and Light modes."""
+    global _ORIG_ECHARTS_CHART
+    current = st.echarts_chart
+    if getattr(current, "_guru_themed", False):
+        return
+    _ORIG_ECHARTS_CHART = current
+
+    def _themed_echarts_chart(spec, *args, **kwargs):
+        styled = _apply_echarts_theme(spec, _is_dark_mode()) if isinstance(spec, dict) else spec
+        kwargs["theme"] = None
+        kwargs.setdefault("renderer", "svg")
+        return _ORIG_ECHARTS_CHART(styled, *args, **kwargs)
+
+    _themed_echarts_chart._guru_themed = True  # type: ignore[attr-defined]
+    st.echarts_chart = _themed_echarts_chart
